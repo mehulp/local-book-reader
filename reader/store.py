@@ -25,6 +25,11 @@ MIGRATIONS = [
     );
     CREATE INDEX book_files_by_book ON book_files (book_id);
     """,
+    """
+    ALTER TABLE books ADD COLUMN inspected  INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE books ADD COLUMN page_count INTEGER;
+    ALTER TABLE books ADD COLUMN unreadable INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 
@@ -42,6 +47,9 @@ class StoredBook:
     book_id: str
     rel_paths: tuple[str, ...]  # sorted, case-insensitively
     categories: tuple[str, ...]  # sorted, distinct
+    inspected: bool  # page count and Cover read (or found unreadable)
+    page_count: int | None
+    unreadable: bool
 
 
 class ReaderStateStore:
@@ -73,19 +81,44 @@ class ReaderStateStore:
             )
 
     def books_with_files(self) -> list[StoredBook]:
+        return self._books_with_files("")
+
+    def book(self, book_id: str) -> StoredBook | None:
+        found = self._books_with_files("WHERE f.book_id = ?", (book_id,))
+        return found[0] if found else None
+
+    def record_inspection(self, book_id: str, page_count: int | None) -> None:
+        """Record what was read from inside the Book; no page count means unreadable."""
+        with self._lock, self._db:
+            self._db.execute(
+                "UPDATE books SET inspected = 1, page_count = ?, unreadable = ? WHERE book_id = ?",
+                (page_count, page_count is None, book_id),
+            )
+
+    def _books_with_files(self, where: str, parameters: tuple = ()) -> list[StoredBook]:
         with self._lock:
             rows = self._db.execute(
-                "SELECT book_id, rel_path, category FROM book_files"
-                " ORDER BY book_id, rel_path COLLATE NOCASE"
+                "SELECT f.book_id, f.rel_path, f.category, b.inspected, b.page_count, b.unreadable"
+                " FROM book_files f JOIN books b USING (book_id) "
+                + where
+                + " ORDER BY f.book_id, f.rel_path COLLATE NOCASE",
+                parameters,
             ).fetchall()
-        grouped: dict[str, tuple[list[str], set[str]]] = {}
-        for book_id, rel_path, category in rows:
-            paths, categories = grouped.setdefault(book_id, ([], set()))
+        grouped: dict[str, tuple[list[str], set[str], tuple]] = {}
+        for book_id, rel_path, category, *details in rows:
+            paths, categories, _ = grouped.setdefault(book_id, ([], set(), tuple(details)))
             paths.append(rel_path)
             categories.add(category)
         return [
-            StoredBook(book_id, tuple(paths), tuple(sorted(categories)))
-            for book_id, (paths, categories) in grouped.items()
+            StoredBook(
+                book_id=book_id,
+                rel_paths=tuple(paths),
+                categories=tuple(sorted(categories)),
+                inspected=bool(inspected),
+                page_count=page_count,
+                unreadable=bool(unreadable),
+            )
+            for book_id, (paths, categories, (inspected, page_count, unreadable)) in grouped.items()
         ]
 
     def rel_paths_of(self, book_id: str) -> list[str]:

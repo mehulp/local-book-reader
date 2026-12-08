@@ -3,6 +3,9 @@
 Finds every `.pdf` (in any case) recursively, skipping Excluded Folders and every
 dot-folder (which covers `.reader_state`). The Category is the first path segment, or
 Uncategorized for a file directly in the Library Root.
+
+Each Book is inspected once (page count and Cover); a Book ID is derived from content,
+so what's inside never changes. Unreadable files are recorded, never fatal.
 """
 
 import os
@@ -10,13 +13,15 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from reader.config import Config
+from reader.covers import Covers
 from reader.fingerprint import book_id
+from reader.inspection import UnreadablePdf, inspect_pdf
 from reader.store import BookFileRecord, ReaderStateStore
 
 UNCATEGORIZED = "Uncategorized"
 
 
-def scan(config: Config, store: ReaderStateStore) -> None:
+def scan(config: Config, store: ReaderStateStore, covers: Covers) -> None:
     excluded = {_normalise(folder) for folder in config.excluded_folders}
     records = []
     for path, rel_path in _pdfs_under(config.library_root, excluded):
@@ -34,6 +39,20 @@ def scan(config: Config, store: ReaderStateStore) -> None:
         except OSError:
             continue  # vanished or unreadable mid-scan; a later scan picks it up
     store.replace_book_files(records)
+    _inspect_new_books(config, store, covers)
+
+
+def _inspect_new_books(config: Config, store: ReaderStateStore, covers: Covers) -> None:
+    for book in store.books_with_files():
+        if book.inspected and (book.unreadable or covers.has(book.book_id)):
+            continue
+        try:
+            inspection = inspect_pdf(config.library_root / book.rel_paths[0])
+        except UnreadablePdf:
+            store.record_inspection(book.book_id, page_count=None)
+            continue
+        covers.save(book.book_id, inspection.cover_jpeg)
+        store.record_inspection(book.book_id, page_count=inspection.page_count)
 
 
 def category_of(rel_path: str) -> str:

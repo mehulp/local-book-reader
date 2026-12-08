@@ -8,11 +8,13 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from reader.config import Config
+from reader.covers import Covers
 from reader.scanner import scan
-from reader.store import ReaderStateStore
-from reader.titles import title_from_file_name
+from reader.store import ReaderStateStore, StoredBook
+from reader.titles import book_name
 
 WEB = Path(__file__).parent / "web"
+PLACEHOLDER_COVER = WEB / "placeholder-cover.svg"
 
 
 def create_app(config: Config) -> FastAPI:
@@ -21,8 +23,10 @@ def create_app(config: Config) -> FastAPI:
         if not config.library_root.is_dir():
             raise RuntimeError(f"Library Root not found: {config.library_root}")
         store = ReaderStateStore(config.reader_state_dir / "reader.db")
-        scan(config, store)  # at startup, before serving; background scanning comes later
+        covers = Covers(config.reader_state_dir / "covers")
+        scan(config, store, covers)  # at startup, before serving; background scanning comes later
         app.state.store = store
+        app.state.covers = covers
         yield
         store.close()
 
@@ -33,17 +37,24 @@ def create_app(config: Config) -> FastAPI:
 
     @app.get("/api/books")
     def shelf(request: Request) -> dict:
-        books = [
-            {
-                "book_id": book.book_id,
-                "title": title_from_file_name(book.rel_paths[0]),
-                "categories": list(book.categories),
-                "content_url": f"/api/books/{book.book_id}/content",
-            }
-            for book in store_of(request).books_with_files()
-        ]
+        books = [shelf_entry(book) for book in store_of(request).books_with_files()]
         books.sort(key=lambda book: (book["title"].casefold(), book["book_id"]))
         return {"books": books}
+
+    @app.get("/api/books/{book_id}/cover")
+    def cover(book_id: str, request: Request) -> FileResponse:
+        book = store_of(request).book(book_id)
+        if book is None:
+            raise HTTPException(status_code=404, detail="No such Book")
+        covers: Covers = request.app.state.covers
+        if book.unreadable or not covers.has(book_id):
+            return FileResponse(PLACEHOLDER_COVER, media_type="image/svg+xml")
+        # A Book ID is derived from content, so its Cover never changes.
+        return FileResponse(
+            covers.path(book_id),
+            media_type="image/jpeg",
+            headers={"Cache-Control": "max-age=31536000, immutable"},
+        )
 
     @app.get("/api/books/{book_id}/content")
     def book_content(book_id: str, request: Request) -> FileResponse:
@@ -66,3 +77,17 @@ def create_app(config: Config) -> FastAPI:
 
     app.mount("/static", StaticFiles(directory=WEB), name="static")
     return app
+
+
+def shelf_entry(book: StoredBook) -> dict:
+    name = book_name(book.rel_paths[0])
+    return {
+        "book_id": book.book_id,
+        "title": name.title,
+        "author": name.author,
+        "page_count": book.page_count,
+        "unreadable": book.unreadable,
+        "categories": list(book.categories),
+        "cover_url": f"/api/books/{book.book_id}/cover",
+        "content_url": f"/api/books/{book.book_id}/content",
+    }

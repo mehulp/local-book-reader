@@ -21,9 +21,9 @@ def test_pdfs_in_category_folders_and_their_subfolders_are_on_the_shelf(library,
     books = shelf(start_app())
 
     assert {title: book["categories"] for title, book in books.items()} == {
-        "Kim - Rudyard Kipling_351pages": ["Fiction"],
-        "A Game of Thrones - George R R Martin_694pages": ["Fiction"],
-        "Black Friday - S Hussain Zaidi_320pages": ["Non-fiction"],
+        "Kim": ["Fiction"],
+        "A Game of Thrones": ["Fiction"],
+        "Black Friday": ["Non-fiction"],
     }
 
 
@@ -38,7 +38,7 @@ def test_a_new_top_level_folder_becomes_a_category(library, start_app):
 
     books = shelf(start_app())
 
-    assert books["Gitanjali - Rabindranath Tagore_103pages"]["categories"] == ["Poetry"]
+    assert books["Gitanjali"]["categories"] == ["Poetry"]
 
 
 def test_excluded_folders_dot_folders_and_reader_state_never_appear(library, start_app):
@@ -71,7 +71,7 @@ def test_only_pdf_files_are_books(library, start_app):
     library.file("_sort_log.csv", b"from,to\n")
     library.pdf("Fiction/SHOUTING.PDF")
 
-    assert sorted(shelf(start_app())) == ["Kim - Rudyard Kipling_351pages", "SHOUTING"]
+    assert sorted(shelf(start_app())) == ["Kim", "SHOUTING"]
 
 
 def test_reader_state_is_created_inside_the_library_root_with_a_schema_version(library, start_app):
@@ -106,8 +106,8 @@ def test_byte_identical_files_are_one_book(library, start_app):
 
     books = shelf(start_app())
 
-    assert sorted(books) == ["Different Book", "The Alchemist - Paulo Coelho_158pages"]
-    assert books["The Alchemist - Paulo Coelho_158pages"]["categories"] == ["Fiction", "Non-fiction"]
+    assert sorted(books) == ["Different Book", "The Alchemist"]
+    assert books["The Alchemist"]["categories"] == ["Fiction", "Non-fiction"]
     assert len({book["book_id"] for book in books.values()}) == 2
 
 
