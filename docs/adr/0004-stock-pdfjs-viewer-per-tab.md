@@ -1,0 +1,9 @@
+# Each Reader Tab hosts the stock PDF.js viewer in its own iframe
+
+We embed the prebuilt PDF.js `viewer.html` once per Reader Tab rather than building our own UI on `pdfjs-dist`'s `PDFViewer`. Find, outline, thumbnails and zoom come for free, and Phase 1 builds nothing the stock viewer doesn't already do. The reader integrates through `PDFViewerApplication.eventBus`. The viewer's own resume history (`pdfjs.history` in localStorage) is **disabled**, so `reader.db` is the only source of truth for Reading Positions. Saves are blocked until the restore finishes, so the page-1 events fired during loading can't overwrite a saved position.
+
+## Consequences
+
+- `PDFViewerApplication` isn't a stable public API. Every PDF.js upgrade must be checked against the hooks we use, so the PDF.js version is pinned.
+- Only the active tab, plus perhaps one more, keeps a live iframe. Other tabs are torn down and rebuilt from their Reading Position, which keeps memory bounded with several large scans open.
+- Phase 2's epub.js viewer slots in as a different iframe under the same Reader Tab model.

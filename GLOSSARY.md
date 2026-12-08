@@ -1,0 +1,81 @@
+# Local Book Reader
+
+An offline reader for a personal Library on disk. It remembers where the reader left off in every Book and which Books were open.
+
+## Language
+
+### Library
+
+**Library**:
+The reader's collection of **Books**, as it sits on disk under the **Library Root**.
+_Avoid_: collection, catalog
+
+**Library Root**:
+The single top-level folder that holds the **Library** and its **Reader State**.
+_Avoid_: base folder, books dir
+
+**Book**:
+One distinct document in the **Library**, identified by its content rather than by its file name or location. Two byte-identical **Book Files** are the same **Book**.
+_Avoid_: file, document, item, title
+
+**Book File**:
+A file on disk under the **Library Root** that holds a **Book**'s content. A **Book** usually has one **Book File** but may have several identical copies.
+_Avoid_: copy, path, location
+
+**Book ID**:
+A **Book**'s identity, derived from its content, so moving or renaming a **Book File** keeps it unchanged.
+_Avoid_: hash, fingerprint, file ID
+
+**Missing Book**:
+A **Book** that no longer has any **Book File** in the **Library**. Its **Reading Position** is kept in case the content comes back.
+_Avoid_: deleted book, orphan
+
+**Unreadable Book**:
+A **Book** whose **Book File** exists but can't be opened, for example because it is encrypted or corrupt. It still appears on the **Shelf**.
+_Avoid_: broken file, error book
+
+**Title**:
+A **Book**'s display name, read from its **Book File**'s name and not from PDF metadata.
+_Avoid_: name, filename
+
+**Author**:
+The person or people credited in a **Book File**'s name, when the name follows the `Title - Author` convention. Some **Books** have none.
+_Avoid_: writer, creator
+
+**Category**:
+The top-level folder under the **Library Root** that a **Book File** sits in, such as Fiction or Non-fiction, unless it is an **Excluded Folder**. A **Book** belongs to the **Category** of every **Book File** it has. **Book Files** directly in the **Library Root** are **Uncategorized**. Deeper folders are not **Categories**.
+_Avoid_: genre, collection, tag, shelf, subcategory
+
+**Excluded Folder**:
+A folder under the **Library Root** whose contents are not part of the **Library**, such as "Misc - not books" or the folder holding the **Reader State**.
+_Avoid_: ignored folder, hidden folder
+
+**Shelf**:
+The browsable view of every **Book** in the **Library** that is not a **Missing Book**. It can be filtered by **Category** and searched by **Title**, **Author** and folder.
+_Avoid_: home, grid, library view
+
+**Cover**:
+A small image of a **Book**'s first page, shown on the **Shelf**.
+_Avoid_: thumbnail, preview
+
+### Reading
+
+**Reading Position**:
+The exact spot where the reader left off in a **Book**: its **Locator** plus the zoom mode and the scroll offset within the page.
+_Avoid_: progress, bookmark, last page, location
+
+**Locator**:
+The format-specific address in a **Reading Position**: a page number for a PDF, a CFI for an EPUB.
+_Avoid_: pointer, anchor
+
+**Continue Reading**:
+The row of **Books** the reader has actually started (their **Reading Position** has moved past the first page), most recently read first, pinned above the **Shelf**.
+_Avoid_: recents, history
+
+**Reader Tab**:
+One **Book** open inside the reader window. A **Book** is open in at most one **Reader Tab**, and the set of open **Reader Tabs** comes back on the next launch.
+_Avoid_: window, session, pane
+
+**Reader State**:
+Everything the reader remembers about reading activity (**Reading Positions**, open **Reader Tabs**), kept beside the **Library** so it is backed up with it.
+_Avoid_: settings, profile, cache
