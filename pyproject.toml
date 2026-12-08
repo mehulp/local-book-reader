@@ -1,0 +1,37 @@
+[project]
+name = "local-book-reader"
+version = "0.1.0"
+description = "Offline reader for a personal PDF library on disk"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.165",
+    "starlette>=1.10",  # FileResponse serves HTTP Range requests natively from here on
+    "uvicorn>=0.56",
+]
+
+[project.optional-dependencies]
+dev = [
+    "httpx2",  # what starlette.testclient expects now
+    "playwright",
+    "pymupdf",  # generates the sample libraries in tests
+    "pytest",
+    "pytest-playwright",
+]
+
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["reader*"]
+
+[tool.setuptools.package-data]
+reader = ["web/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+filterwarnings = [
+    # Raised inside pytest-playwright's own base_url fixture, not our code.
+    "ignore:Session-scoped fixtures defined as instance methods:pytest.PytestRemovedIn10Warning",
+]
