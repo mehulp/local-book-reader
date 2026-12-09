@@ -17,10 +17,13 @@ export function createReaderTabs({ tabList, shelfTab, shelfSection, readerSectio
   const tabs = []; // in strip order: { book, item, button, iframe, keeper }
   let active = null; // the active tab; null when the Shelf is showing
   let recent = []; // tabs, most recently active first
+  let away = []; // open Books that are Missing: no tab shown, but kept in the saved set
 
   configureEmbeddedViewers(document, (viewerWindow) => {
     const tab = tabs.find((candidate) => candidate.iframe?.contentWindow === viewerWindow);
-    if (tab) tab.keeper = keepReadingPosition(viewerWindow, tab.book.position_url);
+    if (!tab) return;
+    tab.keeper?.stop(); // the viewer reloaded in its iframe: flush what the old one had
+    tab.keeper = keepReadingPosition(viewerWindow, tab.book.position_url);
   });
   shelfTab.addEventListener("click", () => activate(null));
 
@@ -29,14 +32,16 @@ export function createReaderTabs({ tabList, shelfTab, shelfSection, readerSectio
     activate(tabFor(book.book_id) ?? addTab(book));
   }
 
-  // Bring back a saved tab set; only the active tab's viewer loads. Books no longer on
-  // the Shelf are left out.
+  // Bring back a saved tab set; only the active tab's viewer loads. A Book that is
+  // Missing gets no tab but stays in the saved set, so its tab comes back with its file.
+  // Nothing is saved here: only the reader's own actions change the saved set.
   function restore(bookIds, activeBookId, booksById) {
     for (const bookId of bookIds) {
       const book = booksById.get(bookId);
       if (book) addTab(book);
+      else away.push(bookId);
     }
-    activate(tabFor(activeBookId) ?? null);
+    activate(tabFor(activeBookId) ?? null, { save: false });
   }
 
   // Send every live viewer's latest Reading Position now.
@@ -75,7 +80,7 @@ export function createReaderTabs({ tabList, shelfTab, shelfSection, readerSectio
     return tab;
   }
 
-  function activate(tab) {
+  function activate(tab, { save: saveTabs = true } = {}) {
     active = tab;
     if (tab) recent = [tab, ...recent.filter((other) => other !== tab)];
     if (tab && !tab.book.unreadable && !tab.iframe) loadViewer(tab);
@@ -91,7 +96,7 @@ export function createReaderTabs({ tabList, shelfTab, shelfSection, readerSectio
     document.title = tab ? `${tab.book.title} · Local Book Reader` : "Local Book Reader";
 
     for (const extra of recent.filter((other) => other.iframe).slice(LIVE_VIEWERS)) discard(extra);
-    save();
+    if (saveTabs) save();
   }
 
   function closeTab(tab) {
@@ -125,7 +130,10 @@ export function createReaderTabs({ tabList, shelfTab, shelfSection, readerSectio
     fetch(TABS_URL, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: stamped({ book_ids: tabs.map((tab) => tab.book.book_id), active: active?.book.book_id ?? null }),
+      body: stamped({
+        book_ids: [...tabs.map((tab) => tab.book.book_id), ...away],
+        active: active?.book.book_id ?? null,
+      }),
       keepalive: true,
     }).catch(() => {}); // the next change saves the whole set again
   }
@@ -133,12 +141,13 @@ export function createReaderTabs({ tabList, shelfTab, shelfSection, readerSectio
   return { open, restore, flushAll };
 }
 
+// The saved tab set, or null if it couldn't be read: then no tabs are restored, and the
+// saved set is left alone until the reader changes the tabs.
 export async function fetchTabSet() {
   try {
     const response = await fetch(TABS_URL);
-    if (response.ok) return await response.json();
+    return response.ok ? await response.json() : null;
   } catch {
-    // start with no tabs open
+    return null;
   }
-  return { book_ids: [], active: null };
 }

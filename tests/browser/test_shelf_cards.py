@@ -50,6 +50,7 @@ def test_opening_an_unreadable_book_shows_a_message_not_the_viewer(page: Page, l
 
     expect(page.get_by_role("alert")).to_contain_text("This Book can't be opened")
     expect(page.locator(LIVE_VIEWERS)).to_have_count(0)
+    page.get_by_role("alert").get_by_role("heading").click(timeout=2000)  # nothing covers it
 
     # The next readable Book gets a viewer.
     open_book(page, "Kim")

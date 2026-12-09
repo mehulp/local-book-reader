@@ -18,22 +18,24 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("pagehide", () => readerTabs.flushAll());
 start();
 
+// The cards become clickable only once the open tabs are known, so opening a Book can't
+// race the restore and give it a second tab.
 async function start() {
-  const [books, tabSet] = await Promise.all([loadShelf(), fetchTabSet()]);
-  if (books) {
+  shelfStatus.textContent = "Loading…";
+  const [books, tabSet] = await Promise.all([fetchBooks(), fetchTabSet()]);
+  if (!books) return;
+  renderShelf(books);
+  shelfStatus.textContent = books.length === 0 ? "No Books found in the Library." : "";
+  if (tabSet) {
     readerTabs.restore(tabSet.book_ids, tabSet.active, new Map(books.map((book) => [book.book_id, book])));
   }
 }
 
-async function loadShelf() {
-  shelfStatus.textContent = "Loading…";
+async function fetchBooks() {
   try {
     const response = await fetch("/api/books");
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const { books } = await response.json();
-    renderShelf(books);
-    shelfStatus.textContent = books.length === 0 ? "No Books found in the Library." : "";
-    return books;
+    return (await response.json()).books;
   } catch (error) {
     shelfStatus.textContent = `Couldn't load the Shelf (${error.message}).`;
     return null;

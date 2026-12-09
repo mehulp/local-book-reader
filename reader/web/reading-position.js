@@ -35,6 +35,8 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
   async function restoreThenWatch() {
     book = app.pdfDocument;
     const fromServer = await saved;
+    await whenShown(app.pdfViewer.container);
+    if (stopped || app.pdfDocument !== book) return;
     const position = latestSent.get(positionUrl) ?? fromServer;
     const number = position && clampPage(app.pdfViewer, position.locator.value);
     if (number) await loadPage(app, number);
@@ -125,9 +127,23 @@ function restore(pdfViewer, number, position) {
   pdfViewer.container.scrollTop += pageTop(pdfViewer, page) + ratio * page.clientHeight;
 }
 
-// The page being read, and how far down it the top of the viewer is.
+// A viewer in a background Reader Tab is hidden, and nothing in it has a size: a place
+// can be neither restored nor measured until it is shown.
+function whenShown(container) {
+  if (container.clientHeight > 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    const observer = new container.ownerDocument.defaultView.ResizeObserver(() => {
+      if (container.clientHeight === 0) return;
+      observer.disconnect();
+      resolve();
+    });
+    observer.observe(container);
+  });
+}
+
+// The page being read, and how far down it the top of the viewer is; null while hidden.
 function measure(pdfViewer) {
-  if (!pdfViewer.pagesCount) return null;
+  if (!pdfViewer.pagesCount || pdfViewer.container.clientHeight === 0) return null;
   const number = isPlainVertical(pdfViewer) ? topPage(pdfViewer) : pdfViewer.currentPageNumber;
   const page = pdfViewer.getPageView(number - 1).div;
   const height = page.isConnected ? page.clientHeight : 0;

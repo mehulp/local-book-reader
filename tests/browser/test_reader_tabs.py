@@ -8,6 +8,7 @@ from tests.browser.reader_ui import (
     close_book,
     open_book,
     reader_tab,
+    shelf_card,
     show_shelf,
     tab_titles,
 )
@@ -164,3 +165,132 @@ def test_books_in_the_background_keep_their_place_and_send_no_saves_on_resize(
     assert saves == []
     reader_tab(page, "Shogun").click()
     wait_until_page_top_is(page, 9, shogun_top)
+
+
+def put_position(page: Page, base_url: str, book_id: str, number: int, fraction: float) -> None:
+    response = page.request.put(
+        f"{base_url}/api/books/{book_id}/position",
+        data={
+            "format": "pdf",
+            "locator": {"type": "page", "value": number},
+            "zoom": "auto",
+            "scroll_ratio": fraction,
+            "writer": "an-earlier-session",
+            "sequence": 1,
+        },
+    )
+    assert response.status == 204
+
+
+def wait_until_reading(page: Page, number: int, fraction: float) -> None:
+    """Wait until the top of the active viewer is `fraction` of the way down page `number`."""
+    viewer_eval(
+        page,
+        """async ([number, fraction]) => {
+            const at = () => {
+                try {
+                    const container = PDFViewerApplication.pdfViewer.container;
+                    const page = PDFViewerApplication.pdfViewer.getPageView(number - 1).div;
+                    const top = page.getBoundingClientRect().top - container.getBoundingClientRect().top;
+                    return -(top + page.clientTop) / page.clientHeight;
+                } catch { return NaN; }
+            };
+            const deadline = performance.now() + 10000;
+            while (!(Math.abs(at() - fraction) < 0.01)) {
+                if (performance.now() > deadline) throw new Error(`at ${at()} of page ${number}`);
+                await new Promise(resolve => setTimeout(resolve, 50));
+            }
+        }""",
+        number,
+        fraction,
+    )
+
+
+def book_ids(page: Page, base_url: str) -> dict[str, str]:
+    return {book["title"]: book["book_id"] for book in page.request.get(f"{base_url}/api/books").json()["books"]}
+
+
+def test_a_book_left_before_its_viewer_finished_loading_still_opens_at_its_place(
+    page: Page, library, serve
+):
+    books(library, "Kim", pages=30)
+    saves = record_saves(page)
+    base_url = serve()
+    page.goto(base_url)
+    put_position(page, base_url, book_ids(page, base_url)["Kim"], 12, 0.5)
+
+    shelf_card(page, "Kim").click()
+    show_shelf(page)  # straight away: the viewer is still loading, now hidden
+    page.wait_for_timeout(1500)
+    reader_tab(page, "Kim").click()
+
+    wait_until_reading(page, 12, 0.5)
+    page.wait_for_timeout(2500)
+    assert saves == []
+
+
+def test_tabs_are_kept_when_they_cannot_be_read_at_launch(page: Page, library, serve):
+    books(library, "Kim", "Shogun")
+    base_url = serve()
+    page.goto(base_url)
+    open_book(page, "Kim")
+    open_book(page, "Shogun")
+    ids = book_ids(page, base_url)
+    saved = {"book_ids": [ids["Kim"], ids["Shogun"]], "active": ids["Shogun"]}
+    wait_for_tab_set(page, base_url, saved)
+
+    page.route("**/api/reader-tabs", lambda route: route.fulfill(status=500) if route.request.method == "GET" else route.fallback())
+    page.reload()
+    expect(shelf_card(page, "Kim")).to_be_visible()
+    page.wait_for_timeout(500)
+
+    assert page.request.get(f"{base_url}/api/reader-tabs").json() == saved
+
+
+def test_the_shelf_waits_for_the_open_tabs_so_a_book_never_gets_two(page: Page, library, serve):
+    books(library, "Kim", "Shogun")
+    base_url = serve()
+    page.goto(base_url)
+    open_book(page, "Kim")
+    open_book(page, "Shogun")
+    ids = book_ids(page, base_url)
+    wait_for_tab_set(page, base_url, {"book_ids": [ids["Kim"], ids["Shogun"]], "active": ids["Shogun"]})
+    held = []
+    page.route("**/api/reader-tabs", lambda route: held.append(route) if route.request.method == "GET" else route.fallback())
+
+    page.reload()
+    page.wait_for_timeout(500)
+    expect(page.locator("#books").get_by_role("button")).to_have_count(0)  # not clickable yet
+    assert len(held) == 1
+    held[0].continue_()
+    open_book(page, "Kim")
+
+    assert tab_titles(page) == ["Shelf", "Kim", "Shogun"]
+    expect(reader_tab(page, "Kim")).to_have_attribute("aria-selected", "true")
+    wait_for_tab_set(page, base_url, {"book_ids": [ids["Kim"], ids["Shogun"]], "active": ids["Kim"]})
+
+
+def test_a_missing_books_tab_comes_back_with_its_file(page: Page, library, serve, tmp_path):
+    books(library, "Kim", "Shogun", "Sapiens")
+    base_url = serve()
+    page.goto(base_url)
+    open_book(page, "Kim")
+    open_book(page, "Shogun")
+    ids = book_ids(page, base_url)
+    wait_for_tab_set(page, base_url, {"book_ids": [ids["Kim"], ids["Shogun"]], "active": ids["Shogun"]})
+
+    kim = library.root / "Fiction/Kim.pdf"
+    kim.rename(tmp_path / "Kim.pdf")  # e.g. its folder moved off the drive for a while
+    base_url = serve()  # the next launch scans the Library again
+    page.goto(base_url)
+    expect(reader_tab(page, "Shogun")).to_have_attribute("aria-selected", "true")
+    assert tab_titles(page) == ["Shelf", "Shogun"]
+    open_book(page, "Sapiens")  # a change, so the tab set is saved again
+    page.wait_for_timeout(500)
+
+    (tmp_path / "Kim.pdf").rename(kim)
+    base_url = serve()
+    page.goto(base_url)
+
+    expect(reader_tab(page, "Kim")).to_be_visible()
+    assert set(tab_titles(page)) == {"Shelf", "Kim", "Shogun", "Sapiens"}
