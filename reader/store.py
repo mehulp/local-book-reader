@@ -117,9 +117,18 @@ class ReaderStateStore:
         with self._lock:
             self._db.close()
 
-    def replace_book_files(self, files: list[BookFileRecord]) -> None:
+    def book_file_ids(self) -> dict[str, str]:
+        """Every Book File's relative path, and the Book ID it held at the last scan."""
+        with self._lock:
+            return dict(self._db.execute("SELECT rel_path, book_id FROM book_files").fetchall())
+
+    def replace_book_files(
+        self, files: list[BookFileRecord], carry_overs: list[tuple[str, str]] = ()
+    ) -> None:
         """Record exactly these Book Files as what is on disk now. Books are never
-        deleted: a Book that loses all its files stays known."""
+        deleted: a Book that loses all its files stays known. For each (old, new) pair in
+        `carry_overs`, the old Book's Reading Position and Reader Tab move to the new one,
+        unless the new Book already has its own."""
         with self._lock, self._db:
             self._db.execute("DELETE FROM book_files")
             self._db.executemany(
@@ -131,6 +140,15 @@ class ReaderStateStore:
                 " VALUES (?, ?, ?, ?, ?)",
                 [(f.rel_path, f.book_id, f.size, f.mtime_ns, f.category) for f in files],
             )
+            for old, new in carry_overs:
+                # OR IGNORE: a Book that already has a position, or a tab, keeps its own.
+                self._db.execute("UPDATE OR IGNORE reading_positions SET book_id = ? WHERE book_id = ?", (new, old))
+                self._db.execute("UPDATE OR IGNORE reader_tabs SET book_id = ? WHERE book_id = ?", (new, old))
+                self._db.execute(
+                    "UPDATE reader_tab_set SET active_book_id = ? WHERE active_book_id = ?"
+                    " AND ? NOT IN (SELECT book_id FROM reader_tabs)",
+                    (new, old, old),
+                )
 
     def books_with_files(self) -> list[StoredBook]:
         return self._books_with_files("")
@@ -267,6 +285,10 @@ class ReaderStateStore:
                 " VALUES (1, ?, ?, ?)",
                 (tabs.active, writer, sequence),
             )
+
+    def is_known(self, book_id: str) -> bool:
+        """A Book the Reader State knows: on the Shelf, or Missing."""
+        return bool(self.known_book_ids([book_id]))
 
     def known_book_ids(self, book_ids: list[str]) -> set[str]:
         """Which of these are Books the Reader State knows, Missing Books included."""

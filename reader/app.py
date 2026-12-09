@@ -83,11 +83,11 @@ def create_app(config: Config, clock: Callable[[], datetime] = utc_now) -> FastA
                 )
         raise HTTPException(status_code=404, detail="No such Book")
 
-    def known_book(request: Request, book_id: str) -> StoredBook:
-        book = store_of(request).book(book_id)
-        if book is None:
+    # A Missing Book's Reading Position is kept, and can still be read and saved (a
+    # save sent just before its files went away may arrive after the scan).
+    def known_book(request: Request, book_id: str) -> None:
+        if not store_of(request).is_known(book_id):
             raise HTTPException(status_code=404, detail="No such Book")
-        return book
 
     @app.get("/api/books/{book_id}/position")
     def reading_position(book_id: str, request: Request) -> dict:

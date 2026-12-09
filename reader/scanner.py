@@ -4,6 +4,9 @@ Finds every `.pdf` (in any case) recursively, skipping Excluded Folders and ever
 dot-folder (which covers `.reader_state`). The Category is the first path segment, or
 Uncategorized for a file directly in the Library Root.
 
+A file replaced in place, with new content at the same relative path, hands its
+Reading Position on to the new Book (ADR 0001): see `carry_overs`.
+
 Each Book is inspected once (page count and Cover); a Book ID is derived from content,
 so what's inside never changes. Unreadable files are recorded, never fatal. A file
 that's missing or locked when inspected, or a Cover that can't be saved, records nothing
@@ -44,7 +47,7 @@ def scan(config: Config, store: ReaderStateStore, covers: Covers) -> None:
             )
         except OSError:
             continue  # vanished or unreadable mid-scan; a later scan picks it up
-    store.replace_book_files(records)
+    store.replace_book_files(records, carry_overs(store.book_file_ids(), records))
     _inspect_new_books(config, store, covers)
 
 
@@ -80,6 +83,26 @@ def _inspect(config: Config, store: ReaderStateStore, covers: Covers, book: Stor
             pass  # the placeholder stands in, and the next scan tries again
         store.record_inspection(book.book_id, page_count=inspection.page_count)
         return
+
+
+def carry_overs(before: dict[str, str], now: list[BookFileRecord]) -> list[tuple[str, str]]:
+    """(old, new) Book ID pairs whose Reading Position moves: a Book ID that has just
+    appeared, at exactly the relative path of a Book that has just disappeared. `before`
+    maps each relative path to its Book ID as of the last scan."""
+    old_at = {rel_path.casefold(): old for rel_path, old in before.items()}
+    present_before = set(before.values())
+    present_now = {record.book_id for record in now}
+    pairs = []
+    for record in now:
+        old = old_at.get(record.rel_path.casefold())
+        if (
+            old is not None
+            and old != record.book_id
+            and old not in present_now  # the old Book has no other Book File left
+            and record.book_id not in present_before  # and the new one is new here
+        ):
+            pairs.append((old, record.book_id))
+    return pairs
 
 
 def category_of(rel_path: str) -> str:
