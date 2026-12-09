@@ -18,6 +18,15 @@ const SPREAD_NONE = 0; // PDF.js SpreadMode.NONE
 // it over the server's copy, which may not have received that save yet.
 const latestSent = new Map();
 
+// Saves sent by fetch and not answered yet.
+const inFlight = new Set();
+
+// Settles once every save sent so far has reached the server (or failed): what the
+// server then reports, such as Continue Reading, includes them.
+export function savesSettled() {
+  return Promise.allSettled([...inFlight]);
+}
+
 export function keepReadingPosition(viewerWindow, positionUrl) {
   const saved = fetchPosition(positionUrl);
   const app = viewerWindow.PDFViewerApplication;
@@ -72,22 +81,30 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
     if (closing) {
       navigator.sendBeacon(positionUrl, body); // sent as text/plain; the server reads JSON
     } else {
-      fetch(positionUrl, {
+      const request = fetch(positionUrl, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body,
-        keepalive: true,
-      }).catch(() => {}); // the next change or flush sends a newer position anyway
+        keepalive: true, // still delivered if the window closes meanwhile
+      })
+        .catch(() => {}) // the next change or flush sends a newer position anyway
+        .finally(() => inFlight.delete(request));
+      inFlight.add(request);
     }
   }
 
   return {
-    // Send the latest position now, by a request that survives the page going away.
+    // The window is going away: send the latest position now, by beacon.
     flush() {
       send({ closing: true });
     },
+    // Send the latest position now, without waiting out the 2 s between saves.
+    save() {
+      send();
+    },
+    // The Book is closed or its viewer discarded: save its last position.
     stop() {
-      this.flush();
+      send();
       stopped = true;
       app.eventBus?.off("updateviewarea", onViewChanged);
     },

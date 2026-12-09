@@ -13,7 +13,16 @@ const VIEWER_URL = "/static/pdfjs/web/viewer.html";
 const TABS_URL = "/api/reader-tabs";
 const LIVE_VIEWERS = 2;
 
-export function createReaderTabs({ tabList, shelfTab, shelfSection, readerSection, viewers, unreadablePanel }) {
+// `onShelfShown()` runs when the reader goes to the Shelf.
+export function createReaderTabs({
+  tabList,
+  shelfTab,
+  shelfSection,
+  readerSection,
+  viewers,
+  unreadablePanel,
+  onShelfShown = () => {},
+}) {
   const tabs = []; // in strip order: { book, item, button, iframe, keeper }
   let active = null; // the active tab; null when the Shelf is showing
   let recent = []; // tabs, most recently active first
@@ -44,9 +53,14 @@ export function createReaderTabs({ tabList, shelfTab, shelfSection, readerSectio
     activate(tabFor(activeBookId) ?? null, { save: false });
   }
 
-  // Send every live viewer's latest Reading Position now.
+  // The window is going away: send every live viewer's latest Reading Position by beacon.
   function flushAll() {
     for (const tab of tabs) tab.keeper?.flush();
+  }
+
+  // Send every live viewer's latest Reading Position now; see savesSettled().
+  function saveAll() {
+    for (const tab of tabs) tab.keeper?.save();
   }
 
   function tabFor(bookId) {
@@ -97,6 +111,7 @@ export function createReaderTabs({ tabList, shelfTab, shelfSection, readerSectio
 
     for (const extra of recent.filter((other) => other.iframe).slice(LIVE_VIEWERS)) discard(extra);
     if (saveTabs) save();
+    if (tab === null && saveTabs) onShelfShown();
   }
 
   function closeTab(tab) {
@@ -138,7 +153,7 @@ export function createReaderTabs({ tabList, shelfTab, shelfSection, readerSectio
     }).catch(() => {}); // the next change saves the whole set again
   }
 
-  return { open, restore, flushAll };
+  return { open, restore, flushAll, saveAll };
 }
 
 // The saved tab set, or null if it couldn't be read: then no tabs are restored, and the

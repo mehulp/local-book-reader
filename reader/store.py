@@ -55,6 +55,10 @@ MIGRATIONS = [
         sequence       INTEGER NOT NULL
     );
     """,
+    """
+    ALTER TABLE reading_positions ADD COLUMN started INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE reader_tabs ADD COLUMN joined_at TEXT;  -- NULL: open since before it was kept
+    """,
 ]
 
 
@@ -89,6 +93,7 @@ class StoredPosition:
     last_read_at: str  # ISO 8601, UTC
     writer: str  # one page load of the reader
     sequence: int  # that writer's saves, in the order it made them
+    started: bool = False  # sticky: the Book has really been read, not just glanced at
 
 
 @dataclass(frozen=True)
@@ -168,12 +173,13 @@ class ReaderStateStore:
 
     def save_position(self, book_id: str, position: StoredPosition) -> None:
         """Save, unless the same writer has already saved a later one: two saves can
-        arrive out of order (a throttled save, then the flush as the window closes)."""
+        arrive out of order (a throttled save, then the flush as the window closes).
+        Started is sticky, and set by any save that says so, late or not."""
         with self._lock, self._db:
             self._db.execute(
                 "INSERT INTO reading_positions (book_id, format, locator_type, locator_value,"
-                " zoom, scroll_ratio, last_read_at, writer, sequence)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                " zoom, scroll_ratio, last_read_at, writer, sequence, started)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                 " ON CONFLICT (book_id) DO UPDATE SET"
                 " format = excluded.format, locator_type = excluded.locator_type,"
                 " locator_value = excluded.locator_value, zoom = excluded.zoom,"
@@ -191,17 +197,38 @@ class ReaderStateStore:
                     position.last_read_at,
                     position.writer,
                     position.sequence,
+                    position.started,
                 ),
             )
+            if position.started:
+                self._db.execute("UPDATE reading_positions SET started = 1 WHERE book_id = ?", (book_id,))
 
     def position(self, book_id: str) -> StoredPosition | None:
         with self._lock:
             row = self._db.execute(
                 "SELECT format, locator_type, locator_value, zoom, scroll_ratio, last_read_at,"
-                " writer, sequence FROM reading_positions WHERE book_id = ?",
+                " writer, sequence, started FROM reading_positions WHERE book_id = ?",
                 (book_id,),
             ).fetchone()
-        return StoredPosition(*row) if row else None
+        return StoredPosition(*row[:-1], started=bool(row[-1])) if row else None
+
+    def started_books(self, limit: int) -> list[str]:
+        """Started Books that are on the Shelf (they have a Book File), most recently read
+        first. Last-read times are ISO 8601 UTC in one format, so they sort as text."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT book_id FROM reading_positions"
+                " WHERE started = 1 AND book_id IN (SELECT book_id FROM book_files)"
+                " ORDER BY last_read_at DESC, book_id LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [book_id for (book_id,) in rows]
+
+    def tab_joined_at(self, book_id: str) -> str | None:
+        """When the Book's Reader Tab was opened, if it is open."""
+        with self._lock:
+            row = self._db.execute("SELECT joined_at FROM reader_tabs WHERE book_id = ?", (book_id,)).fetchone()
+        return row[0] if row else None
 
     def reader_tabs(self) -> ReaderTabs:
         with self._lock:
@@ -209,18 +236,23 @@ class ReaderStateStore:
             active = self._db.execute("SELECT active_book_id FROM reader_tab_set").fetchone()
         return ReaderTabs(tuple(book_id for (book_id,) in book_ids), active[0] if active else None)
 
-    def replace_reader_tabs(self, tabs: ReaderTabs, writer: str, sequence: int) -> None:
+    def replace_reader_tabs(self, tabs: ReaderTabs, writer: str, sequence: int, now: str) -> None:
         """Replace the whole tab set, unless the same writer has already saved a later one
-        (see save_position)."""
+        (see save_position). A Book already open keeps the time its tab was opened."""
         with self._lock, self._db:
             newer = self._db.execute(
                 "SELECT 1 FROM reader_tab_set WHERE writer = ? AND sequence >= ?", (writer, sequence)
             ).fetchone()
             if newer:
                 return
+            joined = dict(self._db.execute("SELECT book_id, joined_at FROM reader_tabs").fetchall())
             self._db.execute("DELETE FROM reader_tabs")
             self._db.executemany(
-                "INSERT INTO reader_tabs (tab_order, book_id) VALUES (?, ?)", enumerate(tabs.book_ids)
+                "INSERT INTO reader_tabs (tab_order, book_id, joined_at) VALUES (?, ?, ?)",
+                [
+                    (order, book_id, joined[book_id] if book_id in joined else now)
+                    for order, book_id in enumerate(tabs.book_ids)
+                ],
             )
             self._db.execute(
                 "INSERT OR REPLACE INTO reader_tab_set (id, active_book_id, writer, sequence)"

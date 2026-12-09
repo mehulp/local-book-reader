@@ -1,7 +1,10 @@
+import { savesSettled } from "./reading-position.js";
 import { createReaderTabs, fetchTabSet } from "./reader-tabs.js";
 
 const shelfStatus = document.getElementById("shelf-status");
 const bookList = document.getElementById("books");
+const continueSection = document.getElementById("continue-reading");
+const continueList = document.getElementById("continue-books");
 
 const readerTabs = createReaderTabs({
   tabList: document.getElementById("tabs"),
@@ -10,6 +13,7 @@ const readerTabs = createReaderTabs({
   readerSection: document.getElementById("reader"),
   viewers: document.getElementById("viewers"),
   unreadablePanel: document.getElementById("unreadable"),
+  onShelfShown: refreshContinueReading,
 });
 // Closing or hiding the window must not lose the last few seconds of reading.
 document.addEventListener("visibilitychange", () => {
@@ -22,9 +26,10 @@ start();
 // race the restore and give it a second tab.
 async function start() {
   shelfStatus.textContent = "Loading…";
-  const [books, tabSet] = await Promise.all([fetchBooks(), fetchTabSet()]);
+  const [books, tabSet, started] = await Promise.all([fetchBooks(), fetchTabSet(), fetchContinueReading()]);
   if (!books) return;
   renderShelf(books);
+  if (started) renderContinueReading(started);
   shelfStatus.textContent = books.length === 0 ? "No Books found in the Library." : "";
   if (tabSet) {
     readerTabs.restore(tabSet.book_ids, tabSet.active, new Map(books.map((book) => [book.book_id, book])));
@@ -40,6 +45,55 @@ async function fetchBooks() {
     shelfStatus.textContent = `Couldn't load the Shelf (${error.message}).`;
     return null;
   }
+}
+
+let refreshes = 0;
+
+// Back on the Shelf: once the open Books' latest Reading Positions have reached the
+// server, show what it now says. A slower, older refresh never replaces a newer one.
+async function refreshContinueReading() {
+  const refresh = ++refreshes;
+  readerTabs.saveAll();
+  await savesSettled();
+  const started = await fetchContinueReading();
+  if (started && refresh === refreshes) renderContinueReading(started);
+}
+
+async function fetchContinueReading() {
+  try {
+    const response = await fetch("/api/continue-reading");
+    return response.ok ? (await response.json()).books : null;
+  } catch {
+    return null; // keep showing the row as it was
+  }
+}
+
+function renderContinueReading(entries) {
+  continueList.replaceChildren(...entries.map(continueCard));
+  continueSection.hidden = entries.length === 0;
+}
+
+function continueCard(entry) {
+  const cover = document.createElement("img");
+  cover.className = "book-cover";
+  cover.src = entry.cover_url;
+  cover.alt = "";
+
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "continue-book";
+  button.dataset.bookId = entry.book_id;
+  button.append(cover, textSpan("book-title", entry.title), textSpan("book-place", placeIn(entry)));
+  button.addEventListener("click", () => readerTabs.open(entry));
+
+  const item = document.createElement("li");
+  item.append(button);
+  return item;
+}
+
+function placeIn(entry) {
+  const page = entry.position.locator.value;
+  return entry.page_count ? `Page ${page} of ${entry.page_count}` : `Page ${page}`;
 }
 
 function renderShelf(books) {

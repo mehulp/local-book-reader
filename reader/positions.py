@@ -5,12 +5,16 @@ positions are a new row type later and not a schema change. The zoom is the view
 named mode or an explicit percentage, never the scale it computed for one window size.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
 from reader.store import StoredPosition
+
+# A Book is started once a save is past its first page, or arrives this long after its
+# tab was opened: reading a long first page counts, a glance doesn't.
+STARTED_AFTER = timedelta(seconds=60)
 
 ZoomMode = Literal["page-width", "page-fit", "page-actual", "auto"]
 ZOOM_MODES: tuple[str, ...] = ZoomMode.__args__
@@ -32,17 +36,26 @@ class PdfPosition(BaseModel):
     writer: Annotated[str, Field(min_length=1, max_length=64)]  # one page load of the reader
     sequence: Annotated[int, Field(strict=True, ge=0)]  # orders that writer's saves
 
-    def to_stored(self, now: datetime | None = None) -> StoredPosition:
+    def to_stored(self, now: datetime, tab_joined_at: datetime | None) -> StoredPosition:
+        """`tab_joined_at`: when the Book's Reader Tab was opened, if it is open."""
+        past_first_page = self.locator.value > 1
+        read_for_a_while = tab_joined_at is not None and now - tab_joined_at >= STARTED_AFTER
         return StoredPosition(
             format=self.format,
             locator_type=self.locator.type,
             locator_value=str(self.locator.value),
             zoom=self.zoom if isinstance(self.zoom, str) else repr(float(self.zoom)),
             scroll_ratio=self.scroll_ratio,
-            last_read_at=(now or datetime.now(UTC)).isoformat(timespec="milliseconds"),
+            last_read_at=timestamp(now),
             writer=self.writer,
             sequence=self.sequence,
+            started=past_first_page or read_for_a_while,
         )
+
+
+def timestamp(moment: datetime) -> str:
+    """How the Reader State writes a time: ISO 8601 UTC, one format, so it sorts as text."""
+    return moment.astimezone(UTC).isoformat(timespec="milliseconds")
 
 
 def to_api(stored: StoredPosition) -> dict:
