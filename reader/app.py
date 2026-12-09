@@ -16,7 +16,7 @@ from reader import positions, reader_tabs
 from reader.config import Config
 from reader.covers import Covers
 from reader.scanner import scan
-from reader.store import ReaderStateStore, StoredBook
+from reader.store import ReaderStateStore, ReaderTabs, StoredBook
 from reader.titles import book_name
 
 WEB = Path(__file__).parent / "web"
@@ -107,6 +107,7 @@ def create_app(config: Config, clock: Callable[[], datetime] = utc_now) -> FastA
         return Response(status_code=204)
 
     def save_position(store: ReaderStateStore, book_id: str, position: positions.PdfPosition) -> None:
+        book_id = store.current_book_id(book_id)
         joined_at = store.tab_joined_at(book_id)
         tab_joined_at = datetime.fromisoformat(joined_at) if joined_at else None
         store.save_position(book_id, position.to_stored(clock(), tab_joined_at))
@@ -132,9 +133,11 @@ def create_app(config: Config, clock: Callable[[], datetime] = utc_now) -> FastA
         unknown = set(tab_set.book_ids) - store.known_book_ids(tab_set.book_ids)
         if unknown:
             raise HTTPException(status_code=422, detail=f"No such Books: {sorted(unknown)}")
-        store.replace_reader_tabs(
-            tab_set.to_stored(), tab_set.writer, tab_set.sequence, positions.timestamp(clock())
-        )
+        # A page that still shows a Book whose file was replaced names the old Book ID.
+        current = [store.current_book_id(book_id) for book_id in tab_set.book_ids]
+        active = store.current_book_id(tab_set.active) if tab_set.active else None
+        tabs = ReaderTabs(tuple(dict.fromkeys(current)), active)
+        store.replace_reader_tabs(tabs, tab_set.writer, tab_set.sequence, positions.timestamp(clock()))
         return Response(status_code=204)
 
     def parse_position(body: bytes) -> positions.PdfPosition:

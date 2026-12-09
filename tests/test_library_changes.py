@@ -5,6 +5,9 @@ startup scan is what notices the change.
 """
 
 import itertools
+import os
+
+import pytest
 
 from tests.test_shelf import shelf
 
@@ -191,6 +194,7 @@ def test_a_book_that_already_had_its_own_place_keeps_it(library, start_app, tmp_
     client = start_app()
 
     assert page_of(client, books["Elsewhere"]) == 9
+    assert page_of(client, books["Fiction"]) == 6
 
 
 def test_moving_another_book_onto_a_deleted_books_name_carries_nothing(library, start_app):
@@ -208,3 +212,102 @@ def test_moving_another_book_onto_a_deleted_books_name_carries_nothing(library, 
     assert shelf(client)["Kim"]["book_id"] == other
     assert page_of(client, other) is None
     assert page_of(client, kim) == 6  # Missing, its place kept for when it comes back
+
+
+def test_the_replaced_book_keeps_its_own_place_in_case_it_comes_back(library, start_app, tmp_path):
+    original = library.pdf("Fiction/Kim.pdf", pages=10, text="the original")
+    kept = tmp_path / "original.pdf"
+    kept.write_bytes(original.read_bytes())
+    client = start_app()
+    old = shelf(client)["Kim"]["book_id"]
+    read_to(client, old, 6)
+    library.pdf("Fiction/Kim.pdf", pages=12, text="saved over it by mistake")
+    start_app()
+
+    (library.root / "Fiction/Read").mkdir()
+    kept.rename(library.root / "Fiction/Read/Kim.pdf")  # the original turns up again elsewhere
+    client = start_app()
+
+    assert page_of(client, old) == 6
+    assert sorted(book["book_id"] == old for book in client.get("/api/books").json()["books"]) == [False, True]
+
+
+def replace_kim_while_open(library, start_app) -> tuple:
+    """Kim is read to page 6 and open in a tab; its file is then replaced in place and the
+    app restarted. Returns the new client and the old and new Book IDs."""
+    library.pdf("Fiction/Kim.pdf", pages=10, text="a poor scan")
+    client = start_app()
+    old = shelf(client)["Kim"]["book_id"]
+    read_to(client, old, 6)
+    client.put("/api/reader-tabs", json={"book_ids": [old], "active": old, "writer": "reader-1", "sequence": next(_sequence)})
+    library.pdf("Fiction/Kim.pdf", pages=12, text="a better scan")
+    client = start_app()
+    return client, old, shelf(client)["Kim"]["book_id"]
+
+
+def test_a_late_save_for_the_replaced_book_goes_to_the_new_one(library, start_app):
+    client, old, new = replace_kim_while_open(library, start_app)
+
+    read_to(client, old, 8)  # from a page still showing the old Book, or its last beacon
+
+    assert page_of(client, new) == 8
+    assert page_of(client, old) == 6
+
+
+def test_a_late_tab_set_naming_the_replaced_book_names_the_new_one(library, start_app):
+    client, old, new = replace_kim_while_open(library, start_app)
+
+    client.put("/api/reader-tabs", json={"book_ids": [old], "active": old, "writer": "reader-1", "sequence": next(_sequence)})
+
+    assert client.get("/api/reader-tabs").json() == {"book_ids": [new], "active": new}
+
+
+def test_once_the_replaced_book_is_back_its_saves_are_its_own(library, start_app, tmp_path):
+    original = library.pdf("Fiction/Kim.pdf", pages=10, text="the original")
+    kept = tmp_path / "original.pdf"
+    kept.write_bytes(original.read_bytes())
+    client = start_app()
+    old = shelf(client)["Kim"]["book_id"]
+    read_to(client, old, 6)
+    library.pdf("Fiction/Kim.pdf", pages=12, text="saved over it by mistake")
+    client = start_app()
+    new = shelf(client)["Kim"]["book_id"]
+    kept.rename(library.root / "Kim, the original.pdf")
+    client = start_app()
+
+    read_to(client, old, 9)
+
+    assert (page_of(client, old), page_of(client, new)) == (9, 6)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file permissions")
+def test_a_file_replaced_while_locked_still_carries_its_place_over(library, start_app):
+    library.pdf("Fiction/Kim.pdf", pages=10, text="a poor scan")
+    client = start_app()
+    old = shelf(client)["Kim"]["book_id"]
+    read_to(client, old, 6)
+    replaced = library.pdf("Fiction/Kim.pdf", pages=12, text="a better scan")
+    replaced.chmod(0)  # listed by the scan, but can't be read: locked mid-copy or by a sync tool
+    try:
+        client = start_app()
+        assert shelf(client)["Kim"]["book_id"] == old  # not Missing
+    finally:
+        replaced.chmod(0o644)
+
+    client = start_app()
+
+    new = shelf(client)["Kim"]["book_id"]
+    assert new != old
+    assert page_of(client, new) == 6
+
+
+def test_names_that_differ_beyond_case_are_different_paths(library, start_app):
+    library.pdf("Fiction/Straße.pdf", pages=10, text="one book")
+    client = start_app()
+    read_to(client, shelf(client)["Straße"]["book_id"], 6)
+
+    (library.root / "Fiction/Straße.pdf").unlink()
+    library.pdf("Fiction/Strasse.pdf", pages=10, text="an unrelated book")
+    client = start_app()
+
+    assert page_of(client, shelf(client)["Strasse"]["book_id"]) is None
