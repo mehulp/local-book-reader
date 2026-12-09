@@ -1,42 +1,44 @@
-import { keepReadingPosition } from "./reading-position.js";
-import { configureEmbeddedViewers } from "./viewer-hook.js";
+import { createReaderTabs, fetchTabSet } from "./reader-tabs.js";
 
-const VIEWER_URL = "/static/pdfjs/web/viewer.html";
-
-const heading = document.getElementById("heading");
-const backButton = document.getElementById("back-to-shelf");
-const shelfSection = document.getElementById("shelf");
 const shelfStatus = document.getElementById("shelf-status");
 const bookList = document.getElementById("books");
-const readerSection = document.getElementById("reader");
-const viewer = document.getElementById("viewer");
-const unreadablePanel = document.getElementById("unreadable");
 
-let openBookInViewer = null; // the Book the viewer is showing
-let readingPosition = null; // keeps that Book's Reading Position saved
-
-configureEmbeddedViewers(document, (viewerWindow) => {
-  if (viewerWindow !== viewer.contentWindow || !openBookInViewer) return;
-  readingPosition = keepReadingPosition(viewerWindow, openBookInViewer.position_url);
+const readerTabs = createReaderTabs({
+  tabList: document.getElementById("tabs"),
+  shelfTab: document.getElementById("shelf-tab"),
+  shelfSection: document.getElementById("shelf"),
+  readerSection: document.getElementById("reader"),
+  viewers: document.getElementById("viewers"),
+  unreadablePanel: document.getElementById("unreadable"),
 });
 // Closing or hiding the window must not lose the last few seconds of reading.
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "hidden") readingPosition?.flush();
+  if (document.visibilityState === "hidden") readerTabs.flushAll();
 });
-window.addEventListener("pagehide", () => readingPosition?.flush());
-backButton.addEventListener("click", showShelf);
-loadShelf();
+window.addEventListener("pagehide", () => readerTabs.flushAll());
+start();
 
-async function loadShelf() {
+// The cards become clickable only once the open tabs are known, so opening a Book can't
+// race the restore and give it a second tab.
+async function start() {
   shelfStatus.textContent = "Loading…";
+  const [books, tabSet] = await Promise.all([fetchBooks(), fetchTabSet()]);
+  if (!books) return;
+  renderShelf(books);
+  shelfStatus.textContent = books.length === 0 ? "No Books found in the Library." : "";
+  if (tabSet) {
+    readerTabs.restore(tabSet.book_ids, tabSet.active, new Map(books.map((book) => [book.book_id, book])));
+  }
+}
+
+async function fetchBooks() {
   try {
     const response = await fetch("/api/books");
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const { books } = await response.json();
-    renderShelf(books);
-    shelfStatus.textContent = books.length === 0 ? "No Books found in the Library." : "";
+    return (await response.json()).books;
   } catch (error) {
     shelfStatus.textContent = `Couldn't load the Shelf (${error.message}).`;
+    return null;
   }
 }
 
@@ -66,7 +68,7 @@ function bookCard(book) {
   button.className = book.unreadable ? "book unreadable-book" : "book";
   button.dataset.bookId = book.book_id;
   button.append(cover, details);
-  button.addEventListener("click", () => openBook(book));
+  button.addEventListener("click", () => readerTabs.open(book));
 
   const item = document.createElement("li");
   item.append(button);
@@ -85,36 +87,4 @@ function pagesText(book) {
   if (book.unreadable) return "Can't be opened";
   if (book.page_count == null) return null;
   return book.page_count === 1 ? "1 page" : `${book.page_count} pages`;
-}
-
-function closeViewer() {
-  readingPosition?.stop();
-  readingPosition = null;
-  openBookInViewer = null;
-  viewer.src = "about:blank";
-}
-
-function openBook(book) {
-  closeViewer();
-  if (book.unreadable) {
-    viewer.hidden = true;
-    unreadablePanel.hidden = false;
-  } else {
-    openBookInViewer = book;
-    viewer.src = `${VIEWER_URL}?file=${encodeURIComponent(book.content_url)}`;
-    viewer.hidden = false;
-    unreadablePanel.hidden = true;
-  }
-  heading.textContent = book.title;
-  shelfSection.hidden = true;
-  readerSection.hidden = false;
-  backButton.hidden = false;
-}
-
-function showShelf() {
-  closeViewer();
-  heading.textContent = "Shelf";
-  readerSection.hidden = true;
-  shelfSection.hidden = false;
-  backButton.hidden = true;
 }

@@ -1,0 +1,153 @@
+// The Reader Tabs: several Books open in one window, with the Shelf always the first tab.
+//
+// At most two viewers are live: the active tab's and the most recently used other one
+// (ADR 0004). The rest are discarded, flushing their Reading Position, and rebuilt from
+// it when activated. A live viewer in the background is simply hidden: it keeps its
+// place, sends no saves, and refits to the window when shown again.
+
+import { keepReadingPosition } from "./reading-position.js";
+import { configureEmbeddedViewers } from "./viewer-hook.js";
+import { stamped } from "./writer.js";
+
+const VIEWER_URL = "/static/pdfjs/web/viewer.html";
+const TABS_URL = "/api/reader-tabs";
+const LIVE_VIEWERS = 2;
+
+export function createReaderTabs({ tabList, shelfTab, shelfSection, readerSection, viewers, unreadablePanel }) {
+  const tabs = []; // in strip order: { book, item, button, iframe, keeper }
+  let active = null; // the active tab; null when the Shelf is showing
+  let recent = []; // tabs, most recently active first
+  let away = []; // open Books that are Missing: no tab shown, but kept in the saved set
+
+  configureEmbeddedViewers(document, (viewerWindow) => {
+    const tab = tabs.find((candidate) => candidate.iframe?.contentWindow === viewerWindow);
+    if (!tab) return;
+    tab.keeper?.stop(); // the viewer reloaded in its iframe: flush what the old one had
+    tab.keeper = keepReadingPosition(viewerWindow, tab.book.position_url);
+  });
+  shelfTab.addEventListener("click", () => activate(null));
+
+  // Show the Book's tab, adding one if it isn't open yet.
+  function open(book) {
+    activate(tabFor(book.book_id) ?? addTab(book));
+  }
+
+  // Bring back a saved tab set; only the active tab's viewer loads. A Book that is
+  // Missing gets no tab but stays in the saved set, so its tab comes back with its file.
+  // Nothing is saved here: only the reader's own actions change the saved set.
+  function restore(bookIds, activeBookId, booksById) {
+    for (const bookId of bookIds) {
+      const book = booksById.get(bookId);
+      if (book) addTab(book);
+      else away.push(bookId);
+    }
+    activate(tabFor(activeBookId) ?? null, { save: false });
+  }
+
+  // Send every live viewer's latest Reading Position now.
+  function flushAll() {
+    for (const tab of tabs) tab.keeper?.flush();
+  }
+
+  function tabFor(bookId) {
+    return tabs.find((tab) => tab.book.book_id === bookId);
+  }
+
+  function addTab(book) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute("role", "tab");
+    button.className = "tab";
+    button.textContent = book.title;
+    button.title = book.title;
+
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "close-tab";
+    close.textContent = "×";
+    close.setAttribute("aria-label", `Close ${book.title}`);
+
+    const item = document.createElement("span");
+    item.className = "reader-tab";
+    item.setAttribute("role", "presentation");
+    item.append(button, close);
+    tabList.append(item);
+
+    const tab = { book, item, button, iframe: null, keeper: null };
+    button.addEventListener("click", () => activate(tab));
+    close.addEventListener("click", () => closeTab(tab));
+    tabs.push(tab);
+    return tab;
+  }
+
+  function activate(tab, { save: saveTabs = true } = {}) {
+    active = tab;
+    if (tab) recent = [tab, ...recent.filter((other) => other !== tab)];
+    if (tab && !tab.book.unreadable && !tab.iframe) loadViewer(tab);
+
+    shelfTab.setAttribute("aria-selected", String(tab === null));
+    for (const other of tabs) {
+      other.button.setAttribute("aria-selected", String(other === tab));
+      if (other.iframe) other.iframe.hidden = other !== tab;
+    }
+    shelfSection.hidden = tab !== null;
+    readerSection.hidden = tab === null;
+    unreadablePanel.hidden = !tab?.book.unreadable;
+    document.title = tab ? `${tab.book.title} · Local Book Reader` : "Local Book Reader";
+
+    for (const extra of recent.filter((other) => other.iframe).slice(LIVE_VIEWERS)) discard(extra);
+    if (saveTabs) save();
+  }
+
+  function closeTab(tab) {
+    const index = tabs.indexOf(tab);
+    discard(tab);
+    tab.item.remove();
+    tabs.splice(index, 1);
+    recent = recent.filter((other) => other !== tab);
+    if (tab === active) activate(tabs[index] ?? tabs[index - 1] ?? null);
+    else save();
+  }
+
+  function loadViewer(tab) {
+    const iframe = document.createElement("iframe");
+    iframe.className = "viewer";
+    iframe.title = `${tab.book.title}: viewer`;
+    iframe.src = `${VIEWER_URL}?file=${encodeURIComponent(tab.book.content_url)}`;
+    tab.iframe = iframe;
+    viewers.append(iframe);
+  }
+
+  function discard(tab) {
+    tab.keeper?.stop(); // flushes its Reading Position
+    tab.keeper = null;
+    tab.iframe?.remove();
+    tab.iframe = null;
+  }
+
+  // The whole set on every change; the server keeps the latest from this writer.
+  function save() {
+    fetch(TABS_URL, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: stamped({
+        book_ids: [...tabs.map((tab) => tab.book.book_id), ...away],
+        active: active?.book.book_id ?? null,
+      }),
+      keepalive: true,
+    }).catch(() => {}); // the next change saves the whole set again
+  }
+
+  return { open, restore, flushAll };
+}
+
+// The saved tab set, or null if it couldn't be read: then no tabs are restored, and the
+// saved set is left alone until the reader changes the tabs.
+export async function fetchTabSet() {
+  try {
+    const response = await fetch(TABS_URL);
+    return response.ok ? await response.json() : null;
+  } catch {
+    return null;
+  }
+}

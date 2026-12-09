@@ -1,0 +1,43 @@
+"""How browser tests find their way around the reader: the Shelf, its cards, the Reader
+Tabs and the viewer of the active tab."""
+
+import re
+
+from playwright.sync_api import FrameLocator, Locator, Page, expect
+
+ACTIVE_VIEWER = "iframe.viewer:not([hidden])"
+LIVE_VIEWERS = "iframe.viewer"
+
+
+def shelf_card(page: Page, title: str) -> Locator:
+    return page.locator("#books").get_by_role("button", name=re.compile(f"^{re.escape(title)}"))
+
+
+def active_viewer(page: Page) -> FrameLocator:
+    return page.frame_locator(ACTIVE_VIEWER)
+
+
+def open_book(page: Page, title: str) -> FrameLocator:
+    """Click the Book's card on the Shelf, from wherever the reader is, and wait for its
+    viewer to lay out its pages."""
+    show_shelf(page)
+    shelf_card(page, title).click()
+    viewer = active_viewer(page)
+    expect(viewer.locator('.page[data-page-number="1"]')).to_be_attached()
+    return viewer
+
+
+def show_shelf(page: Page) -> None:
+    page.get_by_role("tab", name="Shelf", exact=True).click()
+
+
+def reader_tab(page: Page, title: str) -> Locator:
+    return page.get_by_role("tab", name=title, exact=True)
+
+
+def close_book(page: Page, title: str) -> None:
+    page.get_by_role("button", name=f"Close {title}", exact=True).click()
+
+
+def tab_titles(page: Page) -> list[str]:
+    return page.get_by_role("tablist", name="Reader Tabs").get_by_role("tab").all_inner_texts()

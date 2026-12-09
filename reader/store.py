@@ -43,6 +43,18 @@ MIGRATIONS = [
         sequence      INTEGER NOT NULL
     );
     """,
+    """
+    CREATE TABLE reader_tabs (
+        tab_order INTEGER PRIMARY KEY,
+        book_id   TEXT NOT NULL UNIQUE REFERENCES books (book_id)
+    );
+    CREATE TABLE reader_tab_set (
+        id             INTEGER PRIMARY KEY CHECK (id = 1),
+        active_book_id TEXT REFERENCES books (book_id),
+        writer         TEXT NOT NULL,
+        sequence       INTEGER NOT NULL
+    );
+    """,
 ]
 
 
@@ -77,6 +89,12 @@ class StoredPosition:
     last_read_at: str  # ISO 8601, UTC
     writer: str  # one page load of the reader
     sequence: int  # that writer's saves, in the order it made them
+
+
+@dataclass(frozen=True)
+class ReaderTabs:
+    book_ids: tuple[str, ...]  # in tab order
+    active: str | None  # None: the Shelf is showing
 
 
 class ReaderStateStore:
@@ -184,6 +202,40 @@ class ReaderStateStore:
                 (book_id,),
             ).fetchone()
         return StoredPosition(*row) if row else None
+
+    def reader_tabs(self) -> ReaderTabs:
+        with self._lock:
+            book_ids = self._db.execute("SELECT book_id FROM reader_tabs ORDER BY tab_order").fetchall()
+            active = self._db.execute("SELECT active_book_id FROM reader_tab_set").fetchone()
+        return ReaderTabs(tuple(book_id for (book_id,) in book_ids), active[0] if active else None)
+
+    def replace_reader_tabs(self, tabs: ReaderTabs, writer: str, sequence: int) -> None:
+        """Replace the whole tab set, unless the same writer has already saved a later one
+        (see save_position)."""
+        with self._lock, self._db:
+            newer = self._db.execute(
+                "SELECT 1 FROM reader_tab_set WHERE writer = ? AND sequence >= ?", (writer, sequence)
+            ).fetchone()
+            if newer:
+                return
+            self._db.execute("DELETE FROM reader_tabs")
+            self._db.executemany(
+                "INSERT INTO reader_tabs (tab_order, book_id) VALUES (?, ?)", enumerate(tabs.book_ids)
+            )
+            self._db.execute(
+                "INSERT OR REPLACE INTO reader_tab_set (id, active_book_id, writer, sequence)"
+                " VALUES (1, ?, ?, ?)",
+                (tabs.active, writer, sequence),
+            )
+
+    def known_book_ids(self, book_ids: list[str]) -> set[str]:
+        """Which of these are Books the Reader State knows, Missing Books included."""
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT book_id FROM books WHERE book_id IN ({', '.join('?' * len(book_ids))})",
+                book_ids,
+            ).fetchall()
+        return {book_id for (book_id,) in rows}
 
     def rel_paths_of(self, book_id: str) -> list[str]:
         with self._lock:

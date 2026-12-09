@@ -7,16 +7,12 @@
 // 3. Save only what changed, at most once every 2 s, and flush at once when asked
 //    (window hidden or closing, Book closed).
 
+import { stamped } from "./writer.js";
+
 const SAVE_INTERVAL_MS = 2000;
 const ZOOM_MODES = ["page-width", "page-fit", "page-actual", "auto"];
 const SCROLL_VERTICAL = 0; // PDF.js ScrollMode.VERTICAL
 const SPREAD_NONE = 0; // PDF.js SpreadMode.NONE
-
-// Each page load of the reader is one writer, numbering its saves. Two saves can arrive
-// out of order (a throttled save, then the flush as the window closes), and the server
-// keeps the later one.
-const WRITER = crypto.randomUUID();
-let sequence = 0;
 
 // The latest position sent for each Book during this page load. Reopening a Book uses
 // it over the server's copy, which may not have received that save yet.
@@ -39,6 +35,8 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
   async function restoreThenWatch() {
     book = app.pdfDocument;
     const fromServer = await saved;
+    await whenShown(app.pdfViewer.container);
+    if (stopped || app.pdfDocument !== book) return;
     const position = latestSent.get(positionUrl) ?? fromServer;
     const number = position && clampPage(app.pdfViewer, position.locator.value);
     if (number) await loadPage(app, number);
@@ -67,7 +65,7 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
     clearTimeout(timer);
     timer = null;
     if (!unsent) return;
-    const body = JSON.stringify({ ...unsent, writer: WRITER, sequence: ++sequence });
+    const body = stamped(unsent);
     latestSent.set(positionUrl, unsent);
     unsent = null;
     lastSentAt = Date.now();
@@ -129,9 +127,23 @@ function restore(pdfViewer, number, position) {
   pdfViewer.container.scrollTop += pageTop(pdfViewer, page) + ratio * page.clientHeight;
 }
 
-// The page being read, and how far down it the top of the viewer is.
+// A viewer in a background Reader Tab is hidden, and nothing in it has a size: a place
+// can be neither restored nor measured until it is shown.
+function whenShown(container) {
+  if (container.clientHeight > 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    const observer = new container.ownerDocument.defaultView.ResizeObserver(() => {
+      if (container.clientHeight === 0) return;
+      observer.disconnect();
+      resolve();
+    });
+    observer.observe(container);
+  });
+}
+
+// The page being read, and how far down it the top of the viewer is; null while hidden.
 function measure(pdfViewer) {
-  if (!pdfViewer.pagesCount) return null;
+  if (!pdfViewer.pagesCount || pdfViewer.container.clientHeight === 0) return null;
   const number = isPlainVertical(pdfViewer) ? topPage(pdfViewer) : pdfViewer.currentPageNumber;
   const page = pdfViewer.getPageView(number - 1).div;
   const height = page.isConnected ? page.clientHeight : 0;
