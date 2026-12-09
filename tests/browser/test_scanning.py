@@ -79,3 +79,43 @@ def test_a_rescan_keeps_the_open_books(page: Page, library, serve):
     expect(page.get_by_role("tab", name="Kim", exact=True)).to_be_visible()
     shelf_card(page, "Shogun").click()
     expect(page.get_by_role("tab", name="Shogun", exact=True)).to_have_attribute("aria-selected", "true")
+
+
+def test_a_cover_read_by_a_later_scan_replaces_the_placeholder(page: Page, library, serve, locked_when_inspected):
+    locked_when_inspected.add(library.pdf("Fiction/Kim.pdf", page_size=(300, 300)))
+    page.goto(serve())
+    cover = shelf_card(page, "Kim").locator("img.book-cover")
+    page.wait_for_function("img => img.complete && img.naturalHeight === 420", arg=cover.element_handle())  # placeholder
+    locked_when_inspected.clear()
+
+    rescan_button(page).click()
+
+    # Looked up afresh each time: the Shelf's cards are rebuilt when it reloads.
+    page.wait_for_function(
+        """() => {
+            const img = document.querySelector("#books img.book-cover");
+            return img.complete && img.naturalHeight === 300;
+        }"""
+    )
+
+
+def test_a_status_that_fails_to_load_is_asked_again(page: Page, library, serve, held_fingerprints):
+    held_fingerprints.paths.add(library.pdf("Fiction/Kim.pdf"))
+    failures = []
+
+    def fail_once(route):
+        if not failures:
+            failures.append(route.request.url)
+            route.abort()
+        else:
+            route.continue_()
+
+    page.route("**/api/scan-status", fail_once)
+    page.goto(serve(wait_for_scan=False))
+    held_fingerprints.wait_until_reached()
+
+    expect(scan_status(page)).to_contain_text("of 1")
+    expect(page.locator("#shelf-status")).not_to_contain_text("No Books")
+    held_fingerprints.release()
+    expect(shelf_card(page, "Kim")).to_be_visible()
+    assert len(failures) == 1

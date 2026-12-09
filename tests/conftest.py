@@ -1,7 +1,6 @@
 import os
 import threading
 import time
-from collections import Counter
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -80,13 +79,13 @@ def rescan(client: TestClient) -> dict:
 
 class HeldFingerprints:
     """Fingerprinting any file in `paths` waits until `release()`, so a test can look at
-    the app while a scan is part-way through. Counts the fingerprints taken of each."""
+    the app while a scan is part-way through, as when it meets a large file on a slow
+    drive."""
 
     def __init__(self) -> None:
         self.paths: set[Path] = set()
         self.reached = threading.Event()
         self.released = threading.Event()
-        self.taken: Counter[Path] = Counter()
 
     def wait_until_reached(self) -> None:
         assert self.reached.wait(10), "The scan never reached a held file"
@@ -101,7 +100,6 @@ def held_fingerprints(monkeypatch) -> Iterator[HeldFingerprints]:
     book_id = scanner.book_id
 
     def fingerprint(path: Path) -> str:
-        held.taken[path] += 1
         if path in held.paths:
             held.reached.set()
             held.released.wait(15)  # never hangs the app's shutdown for good

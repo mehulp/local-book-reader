@@ -123,7 +123,7 @@ function placeIn(entry) {
 function renderShelf(books) {
   bookList.replaceChildren(...books.map(bookCard));
   // While a first scan is still looking, an empty Shelf says nothing about the Library.
-  shelfStatus.textContent = books.length === 0 && !scans.running ? "No Books found in the Library." : "";
+  shelfStatus.textContent = books.length === 0 && scans.idle ? "No Books found in the Library." : "";
 }
 
 function bookCard(book) {

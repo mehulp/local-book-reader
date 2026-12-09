@@ -8,6 +8,7 @@ touches the real library drive.
 import os
 import shutil
 import time
+from datetime import datetime
 from pathlib import Path
 
 import pymupdf
@@ -80,8 +81,14 @@ class SampleLibrary:
     def age(self, rel_path: str, seconds: float) -> Path:
         """Make a file look as if it was last written `seconds` ago: a few seconds for one
         still being copied in, or `SETTLED_FOR` for one that has since settled."""
+        return self._stamp(rel_path, time.time_ns() - int(seconds * 1e9))
+
+    def dated(self, rel_path: str, when: datetime) -> Path:
+        """Give a file this last-written time."""
+        return self._stamp(rel_path, int(when.timestamp()) * 10**9)
+
+    def _stamp(self, rel_path: str, mtime_ns: int) -> Path:
         path = self.root / rel_path
-        mtime_ns = time.time_ns() - int(seconds * 1e9)
         os.utime(path, ns=(mtime_ns, mtime_ns))
         return path
 

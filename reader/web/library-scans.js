@@ -6,7 +6,8 @@ const POLL_MS = 500;
 
 export function watchScans({ button, indicator, onShelfChanged }) {
   let shelfVersion = null; // as of the last status seen
-  let running = false;
+  let missedBaseline = false; // the first status couldn't be had: the Shelf may be behind
+  let running = null; // null until a status says
   let pollPending = false;
   let sent = 0; // status requests so far
   let shown = 0; // the latest one shown: an older answer arriving late is ignored
@@ -29,23 +30,30 @@ export function watchScans({ button, indicator, onShelfChanged }) {
       const response = await fetch(url, options);
       if (response.ok) status = await response.json();
     } catch {
-      // leave status null: shown below as no scan running, with Rescan to try again
+      // status stays null: see unanswered
     }
     if (request < shown) return;
     shown = request;
-    show(status);
+    if (status) show(status);
+    else unanswered();
   }
 
   function show(status) {
-    running = Boolean(status?.running);
+    running = status.running;
     indicator.textContent = running ? describe(status) : "";
     button.disabled = running;
-    if (status) {
-      const changed = shelfVersion !== null && status.shelf_version !== shelfVersion;
-      shelfVersion = status.shelf_version;
-      if (changed) onShelfChanged();
-    }
+    const changed = shelfVersion === null ? missedBaseline : status.shelf_version !== shelfVersion;
+    shelfVersion = status.shelf_version;
+    if (changed) onShelfChanged();
     if (running) pollSoon();
+  }
+
+  // No answer is no news: a scan that was running (or may be) still is, so keep asking.
+  // One known to be idle stays so, with Rescan there to try again.
+  function unanswered() {
+    if (shelfVersion === null) missedBaseline = true;
+    if (running === false) button.disabled = false;
+    else pollSoon();
   }
 
   function pollSoon() {
@@ -59,8 +67,9 @@ export function watchScans({ button, indicator, onShelfChanged }) {
 
   return {
     check,
-    get running() {
-      return running;
+    // Known to have no scan running, so the Shelf shows all the Library has to show.
+    get idle() {
+      return running === false;
     },
   };
 }

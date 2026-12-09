@@ -11,6 +11,8 @@ from collections.abc import Callable
 
 log = logging.getLogger(__name__)
 
+STOP_WAIT = 3  # seconds to wait for a scan to give up when the app shuts down
+
 
 class ScanStopped(Exception):
     """The app is shutting down: the scan gives up where it is."""
@@ -87,12 +89,15 @@ class Scans:
         }
 
     def stop(self) -> None:
-        """Ask a running scan to give up, wait for it, and start no more."""
+        """Ask a running scan to give up, and start no more. A scan gives up between files,
+        so one in the middle of a slow read (a large PDF, a drive waking up) may not have
+        by the time this stops waiting for it. It runs in a daemon thread, and writes
+        nothing that would leave the Reader State half done, so the app can still exit."""
         with self._lock:
             self._stop.set()
             thread = self._thread
         if thread is not None:
-            thread.join()
+            thread.join(STOP_WAIT)
 
     def _run(self, progress: Progress) -> None:
         try:
@@ -100,7 +105,10 @@ class Scans:
         except ScanStopped:
             log.info("Scan stopped: the app is shutting down")
         except Exception:
-            log.exception("Scan failed")  # the next Rescan or launch tries again
+            if self._stop.is_set():  # e.g. the Reader State was closed under a slow read
+                log.info("Scan stopped: the app is shutting down")
+            else:
+                log.exception("Scan failed")  # the next Rescan or launch tries again
         finally:
             with self._lock:
                 self._progress = None

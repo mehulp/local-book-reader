@@ -9,8 +9,9 @@ Reading Position on to the new Book (ADR 0001): see `carry_overs`.
 
 A file's Book ID is cached against its relative path, size and mtime (ADR 0001), so
 only new or changed files are read. A file still being written is left alone until a
-later scan: one written to in the last 30 s, or whose size or mtime changes while it is
-read. If it was there before, its Book keeps its last known Book File meanwhile.
+later scan: one written to in the last 30 s, one dated as Robocopy dates a copy still
+under way, or one whose size or mtime changes while it is read. If it was there before,
+its Book keeps its last known Book File meanwhile, and isn't inspected from it.
 
 Each Book is inspected once (page count and Cover); a Book ID is derived from content,
 so what's inside never changes. Unreadable files are recorded, never fatal. A file
@@ -26,6 +27,7 @@ import logging
 import os
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 from reader.config import Config
@@ -38,6 +40,9 @@ from reader.store import BookFileRecord, ReaderStateStore, StoredBook, path_key
 UNCATEGORIZED = "Uncategorized"
 PROGRESS_EVERY = 100  # Books between progress lines while inspecting
 SETTLE_NS = 30 * 10**9  # a file written to more recently than this may be incomplete
+# Robocopy dates a file it is still copying 1980-01-01, and preallocates its full size,
+# so neither of the other signs shows. A real Book File dated then is taken once touched.
+UNFINISHED_COPY_BEFORE_NS = int(datetime(1980, 1, 2, tzinfo=UTC).timestamp()) * 10**9
 
 log = logging.getLogger(__name__)
 
@@ -55,6 +60,7 @@ def scan(config: Config, store: ReaderStateStore, covers: Covers, progress: Prog
 
     progress.begin("checking", total=len(found))
     records, unsettled = [], 0
+    checked: dict[str, BookFileRecord] = {}  # what this scan saw on disk, by path_key
     for path, rel_path in found:
         known = known_at.get(path_key(rel_path))
         try:
@@ -62,6 +68,8 @@ def scan(config: Config, store: ReaderStateStore, covers: Covers, progress: Prog
             if record is None:
                 unsettled += 1
                 record = known
+            else:
+                checked[path_key(rel_path)] = record
         except OSError:
             # Listed but can't be read: locked by a copy or a sync tool, or gone a moment
             # ago. Keep what the last scan knew, so its Book doesn't go Missing and a
@@ -77,7 +85,7 @@ def scan(config: Config, store: ReaderStateStore, covers: Covers, progress: Prog
         records, carry_overs({rel_path: record.book_id for rel_path, record in before.items()}, records)
     )
     progress.shelf_changed()
-    _inspect_new_books(config, store, covers, progress)
+    _inspect_new_books(config, store, covers, progress, checked)
 
 
 def _book_file(path: Path, rel_path: str, known: BookFileRecord | None) -> BookFileRecord | None:
@@ -88,11 +96,10 @@ def _book_file(path: Path, rel_path: str, known: BookFileRecord | None) -> BookF
         # Unchanged since it was last read, so its Book ID is too. (A case-only rename
         # or a new Category still updates the record.)
         return dataclasses.replace(known, rel_path=rel_path, category=category_of(rel_path))
-    if abs(time.time_ns() - stat.st_mtime_ns) < SETTLE_NS:
+    if abs(time.time_ns() - stat.st_mtime_ns) < SETTLE_NS or stat.st_mtime_ns < UNFINISHED_COPY_BEFORE_NS:
         return None
     fingerprint = book_id(path)
-    after = path.stat()
-    if (after.st_size, after.st_mtime_ns) != (stat.st_size, stat.st_mtime_ns):
+    if not _unchanged(path, stat.st_size, stat.st_mtime_ns):
         return None  # written to while being read
     return BookFileRecord(
         rel_path=rel_path,
@@ -103,7 +110,14 @@ def _book_file(path: Path, rel_path: str, known: BookFileRecord | None) -> BookF
     )
 
 
-def _inspect_new_books(config: Config, store: ReaderStateStore, covers: Covers, progress: Progress) -> None:
+def _unchanged(path: Path, size: int, mtime_ns: int) -> bool:
+    after = path.stat()
+    return (after.st_size, after.st_mtime_ns) == (size, mtime_ns)
+
+
+def _inspect_new_books(
+    config: Config, store: ReaderStateStore, covers: Covers, progress: Progress, checked: dict[str, BookFileRecord]
+) -> None:
     pending = [
         book
         for book in store.books_with_files()
@@ -114,16 +128,27 @@ def _inspect_new_books(config: Config, store: ReaderStateStore, covers: Covers, 
         # Can take minutes for a whole Library (first start).
         log.info("Reading page counts and Covers of %d Books", len(pending))
     for done, book in enumerate(pending, start=1):
-        _inspect(config, store, covers, book)
+        _inspect(config, store, covers, book, checked)
         progress.advance()
         if done % PROGRESS_EVERY == 0 or done == len(pending):
             log.info("Read %d of %d Books", done, len(pending))
 
 
-def _inspect(config: Config, store: ReaderStateStore, covers: Covers, book: StoredBook) -> None:
+def _inspect(
+    config: Config, store: ReaderStateStore, covers: Covers, book: StoredBook, checked: dict[str, BookFileRecord]
+) -> None:
+    """Read the Book's page count and Cover from a Book File that still holds the content
+    its Book ID was taken from: not one kept from the last scan while it's being written
+    over, nor one written to since this scan checked it."""
     for rel_path in book.rel_paths:
+        record = checked.get(path_key(rel_path))
+        if record is None or record.book_id != book.book_id:
+            continue
+        path = config.library_root / rel_path
         try:
-            inspection = inspect_pdf(config.library_root / rel_path)
+            if not _unchanged(path, record.size, record.mtime_ns):
+                continue
+            inspection = inspect_pdf(path)
         except OSError:
             continue  # missing or locked right now: try another copy, or the next scan
         except UnreadablePdf:

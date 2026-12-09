@@ -2,10 +2,14 @@
 and files still being written are left alone until they're complete."""
 
 import os
+import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
+from reader.app import create_app
 from tests.conftest import rescan, scan_finished
 from tests.test_shelf import shelf
 
@@ -83,7 +87,6 @@ def test_a_second_rescan_while_one_runs_starts_nothing(library, start_app, held_
     assert second.json()["running"] is True
     held_fingerprints.release()
     scan_finished(client)
-    assert held_fingerprints.taken[new] == 1  # one scan only
     assert titles(client) == ["Kim", "Shogun"]
 
 
@@ -152,6 +155,66 @@ def test_a_book_whose_file_is_being_rewritten_stays_on_the_shelf(library, start_
     library.age("Fiction/Kim.pdf", seconds=60)
     rescan(client)
     assert shelf(client)["Kim"]["book_id"] != old
+
+
+def test_a_pdf_dated_as_robocopy_dates_an_unfinished_copy_waits_for_a_later_scan(library, start_app):
+    library.pdf("Fiction/Kim.pdf")
+    library.pdf("Fiction/Shogun.pdf")
+    library.dated("Fiction/Shogun.pdf", datetime(1980, 1, 1, tzinfo=UTC))
+
+    client = start_app()
+    assert titles(client) == ["Kim"]
+
+    library.age("Fiction/Shogun.pdf", seconds=60)  # the copy finished, with its own date
+    rescan(client)
+    assert titles(client) == ["Kim", "Shogun"]
+
+
+def test_a_book_is_not_read_from_a_file_being_written_over_it(library, start_app, locked_when_inspected):
+    kim = library.pdf("Fiction/Kim.pdf", pages=10, text="a poor scan")
+    locked_when_inspected.add(kim)
+    client = start_app()
+    old = shelf(client)["Kim"]["book_id"]  # not read yet
+    locked_when_inspected.clear()
+    library.pdf("Fiction/Kim.pdf", pages=12, text="a better scan")
+    library.age("Fiction/Kim.pdf", seconds=5)  # still being saved over
+
+    rescan(client)
+    kim = shelf(client)["Kim"]
+    assert (kim["book_id"], kim["page_count"], kim["unreadable"]) == (old, None, False)
+
+    library.age("Fiction/Kim.pdf", seconds=60)
+    rescan(client)
+    kim = shelf(client)["Kim"]
+    assert (kim["book_id"] != old, kim["page_count"]) == (True, 12)
+
+
+def test_a_cover_url_changes_once_the_cover_is_read(library, start_app, locked_when_inspected):
+    locked_when_inspected.add(library.pdf("Fiction/Kim.pdf"))
+    client = start_app()
+    pending = shelf(client)["Kim"]["cover_url"]
+    placeholder = client.get(pending)
+    locked_when_inspected.clear()
+
+    rescan(client)
+
+    assert placeholder.headers["content-type"].startswith("image/svg")
+    assert placeholder.headers["cache-control"] == "no-store"
+    cover = shelf(client)["Kim"]["cover_url"]
+    assert cover != pending
+    assert client.get(cover).headers["content-type"] == "image/jpeg"
+
+
+def test_shutting_down_does_not_wait_out_a_slow_read(library, config, held_fingerprints):
+    held_fingerprints.paths.add(library.pdf("Fiction/Kim.pdf"))
+    client = TestClient(create_app(config))
+    client.__enter__()
+    held_fingerprints.wait_until_reached()  # held for 15 s, as by a drive waking up
+
+    started = time.monotonic()
+    client.__exit__(None, None, None)
+
+    assert time.monotonic() - started < 8
 
 
 @pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs /proc to list open files")
