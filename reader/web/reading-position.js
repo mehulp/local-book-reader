@@ -1,0 +1,189 @@
+// Keeps one open Book's Reading Position in step with its PDF.js viewer (ADR 0004, 0005).
+//
+// 1. Once the viewer has set up its first view, restore the saved page, zoom mode and
+//    offset within the page.
+// 2. Only then start watching, so the page-1 view the viewer shows while it loads can
+//    never overwrite the saved place.
+// 3. Save only what changed, at most once every 2 s, and flush at once when asked
+//    (window hidden or closing, Book closed).
+
+const SAVE_INTERVAL_MS = 2000;
+const ZOOM_MODES = ["page-width", "page-fit", "page-actual", "auto"];
+const SCROLL_VERTICAL = 0; // PDF.js ScrollMode.VERTICAL
+const SPREAD_NONE = 0; // PDF.js SpreadMode.NONE
+
+// Each page load of the reader is one writer, numbering its saves. Two saves can arrive
+// out of order (a throttled save, then the flush as the window closes), and the server
+// keeps the later one.
+const WRITER = crypto.randomUUID();
+let sequence = 0;
+
+// The latest position sent for each Book during this page load. Reopening a Book uses
+// it over the server's copy, which may not have received that save yet.
+const latestSent = new Map();
+
+export function keepReadingPosition(viewerWindow, positionUrl) {
+  const saved = fetchPosition(positionUrl);
+  const app = viewerWindow.PDFViewerApplication;
+  let book = null; // the PDF this keeper is for; the viewer can be made to open others
+  let stopped = false;
+  let lastKnown = null; // what was restored or last measured; a save goes out when this changes
+  let unsent = null;
+  let lastSentAt = -Infinity;
+  let timer = null;
+
+  app.initializedPromise.then(() => {
+    app.eventBus.on("documentinit", restoreThenWatch, { once: true });
+  });
+
+  async function restoreThenWatch() {
+    book = app.pdfDocument;
+    const fromServer = await saved;
+    const position = latestSent.get(positionUrl) ?? fromServer;
+    const number = position && clampPage(app.pdfViewer, position.locator.value);
+    if (number) await loadPage(app, number);
+    if (stopped || app.pdfDocument !== book) return;
+    if (position) restore(app.pdfViewer, number, position);
+    lastKnown = measure(app.pdfViewer);
+    app.eventBus.on("updateviewarea", onViewChanged);
+  }
+
+  function onViewChanged() {
+    if (app.pdfDocument !== book) {
+      // Another PDF was opened inside the viewer: its pages aren't this Book's.
+      app.eventBus.off("updateviewarea", onViewChanged);
+      return;
+    }
+    const current = measure(app.pdfViewer);
+    if (!current || samePosition(current, lastKnown)) return;
+    lastKnown = current;
+    unsent = current;
+    const wait = lastSentAt + SAVE_INTERVAL_MS - Date.now();
+    if (wait <= 0) send();
+    else timer ??= setTimeout(send, wait);
+  }
+
+  function send({ closing = false } = {}) {
+    clearTimeout(timer);
+    timer = null;
+    if (!unsent) return;
+    const body = JSON.stringify({ ...unsent, writer: WRITER, sequence: ++sequence });
+    latestSent.set(positionUrl, unsent);
+    unsent = null;
+    lastSentAt = Date.now();
+    if (closing) {
+      navigator.sendBeacon(positionUrl, body); // sent as text/plain; the server reads JSON
+    } else {
+      fetch(positionUrl, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body,
+        keepalive: true,
+      }).catch(() => {}); // the next change or flush sends a newer position anyway
+    }
+  }
+
+  return {
+    // Send the latest position now, by a request that survives the page going away.
+    flush() {
+      send({ closing: true });
+    },
+    stop() {
+      this.flush();
+      stopped = true;
+      app.eventBus?.off("updateviewarea", onViewChanged);
+    },
+  };
+}
+
+async function fetchPosition(url) {
+  try {
+    const response = await fetch(url);
+    return response.ok ? (await response.json()).position : null;
+  } catch {
+    return null; // nothing to restore; the Book opens at its start
+  }
+}
+
+function clampPage(pdfViewer, number) {
+  return Math.min(Math.max(number, 1), pdfViewer.pagesCount);
+}
+
+// Until a page is fetched the viewer sizes it like page 1, and scans often mix sizes:
+// fetch the page to restore to first, as the viewer itself would, so the offset is exact.
+async function loadPage(app, number) {
+  const pageView = app.pdfViewer.getPageView(number - 1);
+  if (pageView.pdfPage) return;
+  try {
+    const pdfPage = await app.pdfDocument.getPage(number);
+    if (!pageView.pdfPage) pageView.setPdfPage(pdfPage);
+  } catch {
+    // restore with the estimated size; the page is still roughly right
+  }
+}
+
+function restore(pdfViewer, number, position) {
+  const { zoom, scroll_ratio: ratio } = position;
+  pdfViewer.currentScaleValue = typeof zoom === "number" ? String(zoom / 100) : zoom;
+  const page = pdfViewer.getPageView(number - 1).div;
+  pdfViewer.container.scrollTop += pageTop(pdfViewer, page) + ratio * page.clientHeight;
+}
+
+// The page being read, and how far down it the top of the viewer is.
+function measure(pdfViewer) {
+  if (!pdfViewer.pagesCount) return null;
+  const number = isPlainVertical(pdfViewer) ? topPage(pdfViewer) : pdfViewer.currentPageNumber;
+  const page = pdfViewer.getPageView(number - 1).div;
+  const height = page.isConnected ? page.clientHeight : 0;
+  const ratio = height > 0 ? -pageTop(pdfViewer, page) / height : 0;
+  return {
+    format: "pdf",
+    locator: { type: "page", value: number },
+    zoom: zoomOf(pdfViewer.currentScaleValue),
+    scroll_ratio: Math.round(Math.min(Math.max(ratio, 0), 1) * 10000) / 10000,
+  };
+}
+
+// Pages stacked one under another, every page in the DOM: the default, and the only
+// layout where the page at the top edge can be found by position. Page scrolling,
+// presentation mode, spreads and horizontal scrolling fall back to the viewer's page.
+function isPlainVertical(pdfViewer) {
+  return (
+    pdfViewer.scrollMode === SCROLL_VERTICAL &&
+    pdfViewer.spreadMode === SPREAD_NONE &&
+    !pdfViewer.isInPresentationMode
+  );
+}
+
+// The last page whose top is at or above the viewer's top edge.
+function topPage(pdfViewer) {
+  let low = 0;
+  let high = pdfViewer.pagesCount - 1;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (pageTop(pdfViewer, pdfViewer.getPageView(middle).div) <= 0) low = middle;
+    else high = middle - 1;
+  }
+  return low + 1;
+}
+
+// Where a page's content starts, in pixels below the viewer's top edge (negative: above).
+function pageTop(pdfViewer, page) {
+  const top = page.getBoundingClientRect().top - pdfViewer.container.getBoundingClientRect().top;
+  return top + page.clientTop;
+}
+
+// A named mode stays named, so fit-width still fits after the window is resized.
+function zoomOf(scaleValue) {
+  if (ZOOM_MODES.includes(scaleValue)) return scaleValue;
+  return Math.round(parseFloat(scaleValue) * 100 * 100) / 100;
+}
+
+function samePosition(a, b) {
+  return (
+    b !== null &&
+    a.locator.value === b.locator.value &&
+    a.zoom === b.zoom &&
+    a.scroll_ratio === b.scroll_ratio
+  );
+}

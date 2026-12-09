@@ -6,9 +6,11 @@
 const VIEW_HISTORY_KEY = "pdfjs.history";
 const VIEW_ON_LOAD_INITIAL = 1; // PDF.js ViewOnLoad.INITIAL
 
-export function configureEmbeddedViewers(doc = document) {
+// `onViewerLoaded(viewerWindow)` runs for each viewer once it is configured.
+export function configureEmbeddedViewers(doc = document, onViewerLoaded = () => {}) {
   doc.addEventListener("webviewerloaded", (event) => {
     configureViewer(event.detail.source);
+    onViewerLoaded(event.detail.source);
   });
 }
 
