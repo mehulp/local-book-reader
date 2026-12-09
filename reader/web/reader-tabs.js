@@ -5,7 +5,7 @@
 // it when activated. A live viewer in the background is simply hidden: it keeps its
 // place, sends no saves, and refits to the window when shown again.
 
-import { keepReadingPosition } from "./reading-position.js";
+import { keepReadingPosition, savesSettled } from "./reading-position.js";
 import { configureEmbeddedViewers } from "./viewer-hook.js";
 import { stamped } from "./writer.js";
 
@@ -13,7 +13,16 @@ const VIEWER_URL = "/static/pdfjs/web/viewer.html";
 const TABS_URL = "/api/reader-tabs";
 const LIVE_VIEWERS = 2;
 
-export function createReaderTabs({ tabList, shelfTab, shelfSection, readerSection, viewers, unreadablePanel }) {
+// `onShelfShown()` runs when the reader goes to the Shelf.
+export function createReaderTabs({
+  tabList,
+  shelfTab,
+  shelfSection,
+  readerSection,
+  viewers,
+  unreadablePanel,
+  onShelfShown = () => {},
+}) {
   const tabs = []; // in strip order: { book, item, button, iframe, keeper }
   let active = null; // the active tab; null when the Shelf is showing
   let recent = []; // tabs, most recently active first
@@ -25,7 +34,11 @@ export function createReaderTabs({ tabList, shelfTab, shelfSection, readerSectio
     tab.keeper?.stop(); // the viewer reloaded in its iframe: flush what the old one had
     tab.keeper = keepReadingPosition(viewerWindow, tab.book.position_url);
   });
-  shelfTab.addEventListener("click", () => activate(null));
+  shelfTab.addEventListener("click", () => {
+    // Already on the Shelf: nothing changes, so nothing to save. This also keeps a click
+    // during launch, before the tabs are restored, from saving an empty set over them.
+    if (active !== null) activate(null);
+  });
 
   // Show the Book's tab, adding one if it isn't open yet.
   function open(book) {
@@ -44,9 +57,14 @@ export function createReaderTabs({ tabList, shelfTab, shelfSection, readerSectio
     activate(tabFor(activeBookId) ?? null, { save: false });
   }
 
-  // Send every live viewer's latest Reading Position now.
+  // The window is going away: send every live viewer's latest Reading Position by beacon.
   function flushAll() {
     for (const tab of tabs) tab.keeper?.flush();
+  }
+
+  // Send every live viewer's latest Reading Position now; see savesSettled().
+  function saveAll() {
+    for (const tab of tabs) tab.keeper?.save();
   }
 
   function tabFor(bookId) {
@@ -97,6 +115,7 @@ export function createReaderTabs({ tabList, shelfTab, shelfSection, readerSectio
 
     for (const extra of recent.filter((other) => other.iframe).slice(LIVE_VIEWERS)) discard(extra);
     if (saveTabs) save();
+    if (tab === null && saveTabs) onShelfShown();
   }
 
   function closeTab(tab) {
@@ -125,20 +144,22 @@ export function createReaderTabs({ tabList, shelfTab, shelfSection, readerSectio
     tab.iframe = null;
   }
 
-  // The whole set on every change; the server keeps the latest from this writer.
+  // The whole set on every change; the server keeps the latest from this writer. It goes
+  // after the Reading Position saves already sent: a closed tab's last save must reach
+  // the server while the Book is still in the set, so it can count as started.
   function save() {
-    fetch(TABS_URL, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: stamped({
-        book_ids: [...tabs.map((tab) => tab.book.book_id), ...away],
-        active: active?.book.book_id ?? null,
-      }),
-      keepalive: true,
-    }).catch(() => {}); // the next change saves the whole set again
+    const body = stamped({
+      book_ids: [...tabs.map((tab) => tab.book.book_id), ...away],
+      active: active?.book.book_id ?? null,
+    });
+    savesSettled()
+      .then(() =>
+        fetch(TABS_URL, { method: "PUT", headers: { "Content-Type": "application/json" }, body, keepalive: true }),
+      )
+      .catch(() => {}); // the next change saves the whole set again
   }
 
-  return { open, restore, flushAll };
+  return { open, restore, flushAll, saveAll };
 }
 
 // The saved tab set, or null if it couldn't be read: then no tabs are restored, and the

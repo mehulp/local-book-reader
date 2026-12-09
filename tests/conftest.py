@@ -1,4 +1,5 @@
 import os
+from datetime import UTC, datetime, timedelta
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -21,14 +22,32 @@ def config(library: SampleLibrary) -> Config:
     return Config(library_root=library.root)
 
 
+class FakeClock:
+    """The app's clock in tests: time moves only when the test says so."""
+
+    def __init__(self) -> None:
+        self.now = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, **delta: float) -> None:
+        self.now += timedelta(**delta)
+
+
+@pytest.fixture
+def clock() -> FakeClock:
+    return FakeClock()
+
+
 @pytest.fixture
 def start_app(config: Config) -> Iterator[Callable[[], TestClient]]:
     """Start the app in process against the sample Library. Build the Library first:
     the scan runs when the app starts."""
     clients: list[TestClient] = []
 
-    def start() -> TestClient:
-        client = TestClient(create_app(config))
+    def start(clock: "FakeClock | None" = None) -> TestClient:
+        client = TestClient(create_app(config, clock=clock) if clock else create_app(config))
         client.__enter__()
         clients.append(client)
         return client

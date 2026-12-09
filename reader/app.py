@@ -1,6 +1,8 @@
 """The HTTP app: the Shelf API, Book content, and the web UI (ADR 0003)."""
 
+from collections.abc import Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -19,9 +21,14 @@ from reader.titles import book_name
 
 WEB = Path(__file__).parent / "web"
 PLACEHOLDER_COVER = WEB / "placeholder-cover.svg"
+CONTINUE_READING_LIMIT = 12
 
 
-def create_app(config: Config) -> FastAPI:
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def create_app(config: Config, clock: Callable[[], datetime] = utc_now) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if not config.library_root.is_dir():
@@ -29,6 +36,7 @@ def create_app(config: Config) -> FastAPI:
         store = ReaderStateStore(config.reader_state_dir / "reader.db")
         covers = Covers(config.reader_state_dir / "covers")
         scan(config, store, covers)  # at startup, before serving; background scanning comes later
+        store.restart_tab_minutes(positions.timestamp(clock()))
         app.state.store = store
         app.state.covers = covers
         yield
@@ -95,8 +103,23 @@ def create_app(config: Config) -> FastAPI:
         position = parse_position(await request.body())
         # The store blocks on SQLite, so keep it off the event loop, as plain-def routes are.
         await run_in_threadpool(known_book, request, book_id)
-        await run_in_threadpool(store_of(request).save_position, book_id, position.to_stored())
+        await run_in_threadpool(save_position, store_of(request), book_id, position)
         return Response(status_code=204)
+
+    def save_position(store: ReaderStateStore, book_id: str, position: positions.PdfPosition) -> None:
+        joined_at = store.tab_joined_at(book_id)
+        tab_joined_at = datetime.fromisoformat(joined_at) if joined_at else None
+        store.save_position(book_id, position.to_stored(clock(), tab_joined_at))
+
+    @app.get("/api/continue-reading")
+    def continue_reading(request: Request) -> dict:
+        store = store_of(request)
+        entries = []
+        for book_id in store.started_books(CONTINUE_READING_LIMIT):
+            book, stored = store.book(book_id), store.position(book_id)
+            if book and stored:  # both are there unless the Library changed in between
+                entries.append(shelf_entry(book) | {"position": positions.to_api(stored)})
+        return {"books": entries}
 
     @app.get("/api/reader-tabs")
     def tab_set(request: Request) -> dict:
@@ -109,7 +132,9 @@ def create_app(config: Config) -> FastAPI:
         unknown = set(tab_set.book_ids) - store.known_book_ids(tab_set.book_ids)
         if unknown:
             raise HTTPException(status_code=422, detail=f"No such Books: {sorted(unknown)}")
-        store.replace_reader_tabs(tab_set.to_stored(), tab_set.writer, tab_set.sequence)
+        store.replace_reader_tabs(
+            tab_set.to_stored(), tab_set.writer, tab_set.sequence, positions.timestamp(clock())
+        )
         return Response(status_code=204)
 
     def parse_position(body: bytes) -> positions.PdfPosition:

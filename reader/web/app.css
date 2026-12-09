@@ -75,6 +75,38 @@ main { flex: 1; min-height: 0; position: relative; }
 #shelf { position: absolute; inset: 0; overflow: auto; padding: 16px; background: white; }
 #shelf[hidden] { display: none; }
 
+.continue-reading { margin-bottom: 20px; }
+.continue-reading h2 { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
+
+.continue-books {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 6px;
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+}
+
+.continue-book {
+  height: 100%;
+  width: 132px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+  font: inherit;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+  cursor: pointer;
+}
+
+.continue-book:hover, .continue-book:focus-visible { border-color: var(--accent); }
+.continue-book .book-cover { width: 100%; }
+.continue-book .book-title { font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.book-place { font-size: 12px; color: var(--muted); }
+
 #shelf-status { color: var(--muted); margin: 0 0 12px; }
 #shelf-status:empty { display: none; }
 

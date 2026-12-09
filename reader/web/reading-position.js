@@ -6,10 +6,14 @@
 //    never overwrite the saved place.
 // 3. Save only what changed, at most once every 2 s, and flush at once when asked
 //    (window hidden or closing, Book closed).
+// 4. Once the viewer has been open a minute, the next flush goes out even if nothing
+//    moved: a save that late tells the server the Book is started (see positions.py).
 
 import { stamped } from "./writer.js";
 
 const SAVE_INTERVAL_MS = 2000;
+const STARTED_AFTER_MS = 60_000; // as the server's STARTED_AFTER
+const SETTLE_TIMEOUT_MS = 3000; // a save that never answers can't hold everything up
 const ZOOM_MODES = ["page-width", "page-fit", "page-actual", "auto"];
 const SCROLL_VERTICAL = 0; // PDF.js ScrollMode.VERTICAL
 const SPREAD_NONE = 0; // PDF.js SpreadMode.NONE
@@ -17,6 +21,16 @@ const SPREAD_NONE = 0; // PDF.js SpreadMode.NONE
 // The latest position sent for each Book during this page load. Reopening a Book uses
 // it over the server's copy, which may not have received that save yet.
 const latestSent = new Map();
+
+// Saves sent by fetch and not answered yet.
+const inFlight = new Set();
+
+// Settles once every save sent so far has reached the server (or failed), so what the
+// server then reports, such as Continue Reading, includes them; or after a few seconds,
+// whichever is first.
+export function savesSettled() {
+  return Promise.race([Promise.allSettled([...inFlight]), delay(SETTLE_TIMEOUT_MS)]);
+}
 
 export function keepReadingPosition(viewerWindow, positionUrl) {
   const saved = fetchPosition(positionUrl);
@@ -27,6 +41,8 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
   let unsent = null;
   let lastSentAt = -Infinity;
   let timer = null;
+  const openedAt = Date.now();
+  let sentAfterAMinute = false;
 
   app.initializedPromise.then(() => {
     app.eventBus.on("documentinit", restoreThenWatch, { once: true });
@@ -64,7 +80,10 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
   function send({ closing = false } = {}) {
     clearTimeout(timer);
     timer = null;
+    const aMinuteIn = Date.now() - openedAt >= STARTED_AFTER_MS;
+    if (!unsent && aMinuteIn && !sentAfterAMinute && lastKnown) unsent = lastKnown;
     if (!unsent) return;
+    if (aMinuteIn) sentAfterAMinute = true;
     const body = stamped(unsent);
     latestSent.set(positionUrl, unsent);
     unsent = null;
@@ -72,26 +91,38 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
     if (closing) {
       navigator.sendBeacon(positionUrl, body); // sent as text/plain; the server reads JSON
     } else {
-      fetch(positionUrl, {
+      const request = fetch(positionUrl, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body,
-        keepalive: true,
-      }).catch(() => {}); // the next change or flush sends a newer position anyway
+        keepalive: true, // still delivered if the window closes meanwhile
+      })
+        .catch(() => {}) // the next change or flush sends a newer position anyway
+        .finally(() => inFlight.delete(request));
+      inFlight.add(request);
     }
   }
 
   return {
-    // Send the latest position now, by a request that survives the page going away.
+    // The window is going away: send the latest position now, by beacon.
     flush() {
       send({ closing: true });
     },
+    // Send the latest position now, without waiting out the 2 s between saves.
+    save() {
+      send();
+    },
+    // The Book is closed or its viewer discarded: save its last position.
     stop() {
-      this.flush();
+      send();
       stopped = true;
       app.eventBus?.off("updateviewarea", onViewChanged);
     },
   };
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function fetchPosition(url) {

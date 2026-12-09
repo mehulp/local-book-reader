@@ -41,3 +41,11 @@ def close_book(page: Page, title: str) -> None:
 
 def tab_titles(page: Page) -> list[str]:
     return page.get_by_role("tablist", name="Reader Tabs").get_by_role("tab").all_inner_texts()
+
+
+def continue_reading(page: Page) -> Locator:
+    return page.get_by_role("region", name="Continue Reading")
+
+
+def continue_card(page: Page, title: str) -> Locator:
+    return continue_reading(page).get_by_role("button", name=re.compile(f"^{re.escape(title)}"))
