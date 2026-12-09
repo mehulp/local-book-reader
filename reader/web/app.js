@@ -1,3 +1,4 @@
+import { keepReadingPosition } from "./reading-position.js";
 import { configureEmbeddedViewers } from "./viewer-hook.js";
 
 const VIEWER_URL = "/static/pdfjs/web/viewer.html";
@@ -11,7 +12,18 @@ const readerSection = document.getElementById("reader");
 const viewer = document.getElementById("viewer");
 const unreadablePanel = document.getElementById("unreadable");
 
-configureEmbeddedViewers();
+let openBookInViewer = null; // the Book the viewer is showing
+let readingPosition = null; // keeps that Book's Reading Position saved
+
+configureEmbeddedViewers(document, (viewerWindow) => {
+  if (viewerWindow !== viewer.contentWindow || !openBookInViewer) return;
+  readingPosition = keepReadingPosition(viewerWindow, openBookInViewer.position_url);
+});
+// Closing or hiding the window must not lose the last few seconds of reading.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") readingPosition?.flush();
+});
+window.addEventListener("pagehide", () => readingPosition?.flush());
 backButton.addEventListener("click", showShelf);
 loadShelf();
 
@@ -75,12 +87,20 @@ function pagesText(book) {
   return book.page_count === 1 ? "1 page" : `${book.page_count} pages`;
 }
 
+function closeViewer() {
+  readingPosition?.stop();
+  readingPosition = null;
+  openBookInViewer = null;
+  viewer.src = "about:blank";
+}
+
 function openBook(book) {
+  closeViewer();
   if (book.unreadable) {
-    viewer.src = "about:blank";
     viewer.hidden = true;
     unreadablePanel.hidden = false;
   } else {
+    openBookInViewer = book;
     viewer.src = `${VIEWER_URL}?file=${encodeURIComponent(book.content_url)}`;
     viewer.hidden = false;
     unreadablePanel.hidden = true;
@@ -92,7 +112,7 @@ function openBook(book) {
 }
 
 function showShelf() {
-  viewer.src = "about:blank";
+  closeViewer();
   heading.textContent = "Shelf";
   readerSection.hidden = true;
   shelfSection.hidden = false;

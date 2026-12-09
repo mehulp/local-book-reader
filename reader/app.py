@@ -3,10 +3,13 @@
 from contextlib import asynccontextmanager
 from pathlib import Path, PurePosixPath
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import ValidationError
 
+from reader import positions
 from reader.config import Config
 from reader.covers import Covers
 from reader.scanner import scan
@@ -71,6 +74,31 @@ def create_app(config: Config) -> FastAPI:
                 )
         raise HTTPException(status_code=404, detail="No such Book")
 
+    def known_book(request: Request, book_id: str) -> StoredBook:
+        book = store_of(request).book(book_id)
+        if book is None:
+            raise HTTPException(status_code=404, detail="No such Book")
+        return book
+
+    @app.get("/api/books/{book_id}/position")
+    def reading_position(book_id: str, request: Request) -> dict:
+        known_book(request, book_id)
+        stored = store_of(request).position(book_id)
+        return {"position": positions.to_api(stored) if stored else None}
+
+    # POST as well as PUT, so navigator.sendBeacon and fetch(..., {keepalive: true}) can
+    # save while the window closes. The body is read as JSON whatever its content type:
+    # sendBeacon with a string sends text/plain.
+    @app.api_route("/api/books/{book_id}/position", methods=["PUT", "POST"], status_code=204)
+    async def save_reading_position(book_id: str, request: Request) -> Response:
+        known_book(request, book_id)
+        try:
+            position = positions.PdfPosition.model_validate_json(await request.body())
+        except ValidationError as error:
+            raise RequestValidationError(error.errors()) from error
+        store_of(request).save_position(book_id, position.to_stored())
+        return Response(status_code=204)
+
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:
         return FileResponse(WEB / "index.html")
@@ -90,4 +118,5 @@ def shelf_entry(book: StoredBook) -> dict:
         "categories": list(book.categories),
         "cover_url": f"/api/books/{book.book_id}/cover",
         "content_url": f"/api/books/{book.book_id}/content",
+        "position_url": f"/api/books/{book.book_id}/position",
     }

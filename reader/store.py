@@ -30,6 +30,17 @@ MIGRATIONS = [
     ALTER TABLE books ADD COLUMN page_count INTEGER;
     ALTER TABLE books ADD COLUMN unreadable INTEGER NOT NULL DEFAULT 0;
     """,
+    """
+    CREATE TABLE reading_positions (
+        book_id       TEXT PRIMARY KEY REFERENCES books (book_id),
+        format        TEXT NOT NULL,
+        locator_type  TEXT NOT NULL,
+        locator_value TEXT NOT NULL,
+        zoom          TEXT NOT NULL,
+        scroll_ratio  REAL NOT NULL,
+        last_read_at  TEXT NOT NULL
+    );
+    """,
 ]
 
 
@@ -50,6 +61,18 @@ class StoredBook:
     inspected: bool  # page count and Cover read (or found unreadable)
     page_count: int | None
     unreadable: bool
+
+
+@dataclass(frozen=True)
+class StoredPosition:
+    """A Reading Position as stored: a typed Locator, never a bare page (ADR 0005)."""
+
+    format: str
+    locator_type: str
+    locator_value: str
+    zoom: str
+    scroll_ratio: float
+    last_read_at: str  # ISO 8601, UTC
 
 
 class ReaderStateStore:
@@ -120,6 +143,32 @@ class ReaderStateStore:
             )
             for book_id, (paths, categories, (inspected, page_count, unreadable)) in grouped.items()
         ]
+
+    def save_position(self, book_id: str, position: StoredPosition) -> None:
+        with self._lock, self._db:
+            self._db.execute(
+                "INSERT OR REPLACE INTO reading_positions"
+                " (book_id, format, locator_type, locator_value, zoom, scroll_ratio, last_read_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    book_id,
+                    position.format,
+                    position.locator_type,
+                    position.locator_value,
+                    position.zoom,
+                    position.scroll_ratio,
+                    position.last_read_at,
+                ),
+            )
+
+    def position(self, book_id: str) -> StoredPosition | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT format, locator_type, locator_value, zoom, scroll_ratio, last_read_at"
+                " FROM reading_positions WHERE book_id = ?",
+                (book_id,),
+            ).fetchone()
+        return StoredPosition(*row) if row else None
 
     def rel_paths_of(self, book_id: str) -> list[str]:
         with self._lock:
