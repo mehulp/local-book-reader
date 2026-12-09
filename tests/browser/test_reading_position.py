@@ -175,3 +175,86 @@ def test_each_book_keeps_its_own_zoom(page: Page, library, serve):
     for title, zoom in (("Kim", "page-fit"), ("Shogun", "1.5")):
         expect(open_book(page, title).locator("#scaleSelect")).to_have_value(zoom)
         page.get_by_role("button", name="← Shelf").click()
+
+
+def test_reopening_at_once_lands_on_the_latest_place_even_before_its_save_arrives(
+    page: Page, library, serve
+):
+    library.pdf("Fiction/Kim.pdf", pages=50, text="Kim")
+    page.goto(serve())
+    open_book(page, "Kim")
+    scroll_to(page, 10, 0.5)
+    page.wait_for_timeout(300)
+    # From here no save reaches the server: as if each were still on its way.
+    page.route("**/position", lambda route: route.abort() if route.request.method != "GET" else route.fallback())
+    scroll_to(page, 40, 0.5)
+    page_40_top = viewer_eval(page, PAGE_TOP_ON_SCREEN, 40)
+    page.get_by_role("button", name="← Shelf").click()
+
+    open_book(page, "Kim")
+
+    wait_until_page_top_is(page, 40, page_40_top)
+
+
+def test_page_scrolling_mode_saves_the_page_being_read(page: Page, library, serve):
+    library.pdf("Fiction/Kim.pdf", pages=30, text="Kim")
+    saves = record_saves(page)
+    page.goto(serve())
+    viewer = open_book(page, "Kim")
+    scroll_to(page, 4, 0.3)
+    wait_for_save(page, saves, lambda save: save["locator"]["value"] == 4)
+
+    viewer.locator("#secondaryToolbarToggleButton").click()
+    viewer.locator("#scrollPage").click()
+    viewer.locator("#next").click()
+
+    save = wait_for_save(page, saves, lambda save: save["locator"]["value"] != 4)
+    assert save["locator"]["value"] == 5
+    page.wait_for_timeout(2500)
+    assert {save["locator"]["value"] for save in saves} <= {4, 5}, saves
+
+
+def test_a_book_with_pages_of_different_sizes_reopens_at_the_same_offset(page: Page, library, serve):
+    # Scans often mix sizes. Until a page is fetched, the viewer sizes it like page 1.
+    library.pdf(
+        "Fiction/Kim.pdf", pages=30, text="Kim", page_size=(612, 1008), page_sizes={1: (420, 595)}
+    )
+    saves = record_saves(page)
+    page.goto(serve())
+    viewer = open_book(page, "Kim")
+    scroll_to(page, 20, 0.0)
+    expect(viewer.locator('.page[data-page-number="20"] .textLayer')).to_contain_text("Kim - page 20")
+    scroll_to(page, 20, 0.6)
+    page_20_top = viewer_eval(page, PAGE_TOP_ON_SCREEN, 20)
+    wait_for_save(page, saves, lambda save: save["locator"]["value"] == 20)
+    page.get_by_role("button", name="← Shelf").click()
+    saves.clear()
+
+    open_book(page, "Kim")
+
+    wait_until_page_top_is(page, 20, page_20_top)
+    page.wait_for_timeout(2500)  # nothing moves once the page's real size is known
+    assert abs(viewer_eval(page, PAGE_TOP_ON_SCREEN, 20) - page_20_top) <= 2
+    assert saves == []
+
+
+def test_another_pdf_opened_inside_the_viewer_never_moves_the_books_place(
+    page: Page, library, serve
+):
+    library.pdf("Fiction/Kim.pdf", pages=10, text="Kim")
+    leaflet = library.pdf("Leaflets/Leaflet.pdf", pages=10, text="Leaflet")
+    saves = record_saves(page)
+    page.goto(serve())
+    viewer = open_book(page, "Kim")
+    scroll_to(page, 6, 0.5)
+    wait_for_save(page, saves, lambda save: save["locator"]["value"] == 6)
+    page.wait_for_timeout(2500)
+    saves.clear()
+
+    viewer.locator("#fileInput").set_input_files(leaflet)  # the viewer's own Open File
+    expect(viewer.locator('.page[data-page-number="1"] .textLayer')).to_contain_text("Leaflet")
+    scroll_to(page, 2, 0.5)
+    page.wait_for_timeout(2500)
+    page.get_by_role("button", name="← Shelf").click()
+
+    assert saves == []

@@ -24,17 +24,20 @@ class SampleLibrary:
         password: str | None = None,
         owner_password: str | None = None,
         page_size: tuple[float, float] = (595, 842),
+        page_sizes: dict[int, tuple[float, float]] | None = None,
     ) -> Path:
         """Write a real PDF. Each page carries `text` (default: the file's name) and its
         page number, so different rel_paths give different content. With `password`,
         the PDF can't be opened without it. With only `owner_password`, it opens freely
         but forbids printing, copying and editing. `page_size` is (width, height) in
-        points; the default is A4."""
+        points; the default is A4. `page_sizes` overrides it for some pages, by page
+        number."""
         path = self._prepare(rel_path)
         label = text if text is not None else Path(rel_path).stem
         doc = pymupdf.open()
         for number in range(1, pages + 1):
-            page = doc.new_page(width=page_size[0], height=page_size[1])
+            width, height = (page_sizes or {}).get(number, page_size)
+            page = doc.new_page(width=width, height=height)
             page.insert_text((72, 72), f"{label} - page {number}", fontsize=14)
         if password:
             doc.save(path, encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw=password, owner_pw=password)

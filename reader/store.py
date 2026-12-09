@@ -38,7 +38,9 @@ MIGRATIONS = [
         locator_value TEXT NOT NULL,
         zoom          TEXT NOT NULL,
         scroll_ratio  REAL NOT NULL,
-        last_read_at  TEXT NOT NULL
+        last_read_at  TEXT NOT NULL,
+        writer        TEXT NOT NULL,
+        sequence      INTEGER NOT NULL
     );
     """,
 ]
@@ -73,6 +75,8 @@ class StoredPosition:
     zoom: str
     scroll_ratio: float
     last_read_at: str  # ISO 8601, UTC
+    writer: str  # one page load of the reader
+    sequence: int  # that writer's saves, in the order it made them
 
 
 class ReaderStateStore:
@@ -145,11 +149,20 @@ class ReaderStateStore:
         ]
 
     def save_position(self, book_id: str, position: StoredPosition) -> None:
+        """Save, unless the same writer has already saved a later one: two saves can
+        arrive out of order (a throttled save, then the flush as the window closes)."""
         with self._lock, self._db:
             self._db.execute(
-                "INSERT OR REPLACE INTO reading_positions"
-                " (book_id, format, locator_type, locator_value, zoom, scroll_ratio, last_read_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO reading_positions (book_id, format, locator_type, locator_value,"
+                " zoom, scroll_ratio, last_read_at, writer, sequence)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                " ON CONFLICT (book_id) DO UPDATE SET"
+                " format = excluded.format, locator_type = excluded.locator_type,"
+                " locator_value = excluded.locator_value, zoom = excluded.zoom,"
+                " scroll_ratio = excluded.scroll_ratio, last_read_at = excluded.last_read_at,"
+                " writer = excluded.writer, sequence = excluded.sequence"
+                " WHERE excluded.writer != reading_positions.writer"
+                " OR excluded.sequence > reading_positions.sequence",
                 (
                     book_id,
                     position.format,
@@ -158,14 +171,16 @@ class ReaderStateStore:
                     position.zoom,
                     position.scroll_ratio,
                     position.last_read_at,
+                    position.writer,
+                    position.sequence,
                 ),
             )
 
     def position(self, book_id: str) -> StoredPosition | None:
         with self._lock:
             row = self._db.execute(
-                "SELECT format, locator_type, locator_value, zoom, scroll_ratio, last_read_at"
-                " FROM reading_positions WHERE book_id = ?",
+                "SELECT format, locator_type, locator_value, zoom, scroll_ratio, last_read_at,"
+                " writer, sequence FROM reading_positions WHERE book_id = ?",
                 (book_id,),
             ).fetchone()
         return StoredPosition(*row) if row else None

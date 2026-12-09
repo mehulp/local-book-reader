@@ -8,6 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
 
 from reader import positions
 from reader.config import Config
@@ -91,13 +92,19 @@ def create_app(config: Config) -> FastAPI:
     # sendBeacon with a string sends text/plain.
     @app.api_route("/api/books/{book_id}/position", methods=["PUT", "POST"], status_code=204)
     async def save_reading_position(book_id: str, request: Request) -> Response:
-        known_book(request, book_id)
-        try:
-            position = positions.PdfPosition.model_validate_json(await request.body())
-        except ValidationError as error:
-            raise RequestValidationError(error.errors()) from error
-        store_of(request).save_position(book_id, position.to_stored())
+        position = parse_position(await request.body())
+        # The store blocks on SQLite, so keep it off the event loop, as plain-def routes are.
+        await run_in_threadpool(known_book, request, book_id)
+        await run_in_threadpool(store_of(request).save_position, book_id, position.to_stored())
         return Response(status_code=204)
+
+    def parse_position(body: bytes) -> positions.PdfPosition:
+        try:
+            return positions.PdfPosition.model_validate_json(body.decode("utf-8"))
+        except UnicodeDecodeError as error:
+            raise HTTPException(status_code=422, detail="The body is not UTF-8 text") from error
+        except ValidationError as error:
+            raise RequestValidationError(error.errors(include_input=False)) from error
 
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:
