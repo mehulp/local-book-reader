@@ -5,6 +5,7 @@ const shelfStatus = document.getElementById("shelf-status");
 const bookList = document.getElementById("books");
 const continueSection = document.getElementById("continue-reading");
 const continueList = document.getElementById("continue-books");
+let refreshes = 0; // Continue Reading loads so far; only the latest is shown
 
 const readerTabs = createReaderTabs({
   tabList: document.getElementById("tabs"),
@@ -15,9 +16,11 @@ const readerTabs = createReaderTabs({
   unreadablePanel: document.getElementById("unreadable"),
   onShelfShown: refreshContinueReading,
 });
-// Closing or hiding the window must not lose the last few seconds of reading.
+// Closing or hiding the window must not lose the last few seconds of reading. Hiding
+// saves by fetch, so a refresh of Continue Reading on coming back can wait for it;
+// closing uses a beacon, the surest way out of a page that is going away.
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "hidden") readerTabs.flushAll();
+  if (document.visibilityState === "hidden") readerTabs.saveAll();
 });
 window.addEventListener("pagehide", () => readerTabs.flushAll());
 start();
@@ -26,10 +29,11 @@ start();
 // race the restore and give it a second tab.
 async function start() {
   shelfStatus.textContent = "Loading…";
+  const refresh = ++refreshes;
   const [books, tabSet, started] = await Promise.all([fetchBooks(), fetchTabSet(), fetchContinueReading()]);
   if (!books) return;
   renderShelf(books);
-  if (started) renderContinueReading(started);
+  if (started && refresh === refreshes) renderContinueReading(started);
   shelfStatus.textContent = books.length === 0 ? "No Books found in the Library." : "";
   if (tabSet) {
     readerTabs.restore(tabSet.book_ids, tabSet.active, new Map(books.map((book) => [book.book_id, book])));
@@ -46,8 +50,6 @@ async function fetchBooks() {
     return null;
   }
 }
-
-let refreshes = 0;
 
 // Back on the Shelf: once the open Books' latest Reading Positions have reached the
 // server, show what it now says. A slower, older refresh never replaces a newer one.

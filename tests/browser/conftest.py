@@ -18,11 +18,10 @@ def serve(config: Config) -> Iterator[Callable[[], str]]:
         pytest.fail("PDF.js is missing: run `python scripts/fetch_pdfjs.py` first.")
     running: list[tuple[uvicorn.Server, threading.Thread]] = []
 
-    def start() -> str:
+    def start(clock=None) -> str:
         port = _free_port()
-        server = uvicorn.Server(
-            uvicorn.Config(create_app(config), host="127.0.0.1", port=port, log_level="warning")
-        )
+        app = create_app(config, clock=clock) if clock else create_app(config)
+        server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
         thread = threading.Thread(target=server.run, daemon=True)
         thread.start()
         deadline = time.monotonic() + 10

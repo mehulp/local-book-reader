@@ -36,6 +36,7 @@ def create_app(config: Config, clock: Callable[[], datetime] = utc_now) -> FastA
         store = ReaderStateStore(config.reader_state_dir / "reader.db")
         covers = Covers(config.reader_state_dir / "covers")
         scan(config, store, covers)  # at startup, before serving; background scanning comes later
+        store.restart_tab_minutes(positions.timestamp(clock()))
         app.state.store = store
         app.state.covers = covers
         yield

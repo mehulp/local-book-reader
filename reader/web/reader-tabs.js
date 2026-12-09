@@ -5,7 +5,7 @@
 // it when activated. A live viewer in the background is simply hidden: it keeps its
 // place, sends no saves, and refits to the window when shown again.
 
-import { keepReadingPosition } from "./reading-position.js";
+import { keepReadingPosition, savesSettled } from "./reading-position.js";
 import { configureEmbeddedViewers } from "./viewer-hook.js";
 import { stamped } from "./writer.js";
 
@@ -34,7 +34,11 @@ export function createReaderTabs({
     tab.keeper?.stop(); // the viewer reloaded in its iframe: flush what the old one had
     tab.keeper = keepReadingPosition(viewerWindow, tab.book.position_url);
   });
-  shelfTab.addEventListener("click", () => activate(null));
+  shelfTab.addEventListener("click", () => {
+    // Already on the Shelf: nothing changes, so nothing to save. This also keeps a click
+    // during launch, before the tabs are restored, from saving an empty set over them.
+    if (active !== null) activate(null);
+  });
 
   // Show the Book's tab, adding one if it isn't open yet.
   function open(book) {
@@ -140,17 +144,19 @@ export function createReaderTabs({
     tab.iframe = null;
   }
 
-  // The whole set on every change; the server keeps the latest from this writer.
+  // The whole set on every change; the server keeps the latest from this writer. It goes
+  // after the Reading Position saves already sent: a closed tab's last save must reach
+  // the server while the Book is still in the set, so it can count as started.
   function save() {
-    fetch(TABS_URL, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: stamped({
-        book_ids: [...tabs.map((tab) => tab.book.book_id), ...away],
-        active: active?.book.book_id ?? null,
-      }),
-      keepalive: true,
-    }).catch(() => {}); // the next change saves the whole set again
+    const body = stamped({
+      book_ids: [...tabs.map((tab) => tab.book.book_id), ...away],
+      active: active?.book.book_id ?? null,
+    });
+    savesSettled()
+      .then(() =>
+        fetch(TABS_URL, { method: "PUT", headers: { "Content-Type": "application/json" }, body, keepalive: true }),
+      )
+      .catch(() => {}); // the next change saves the whole set again
   }
 
   return { open, restore, flushAll, saveAll };

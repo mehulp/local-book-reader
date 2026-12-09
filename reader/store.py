@@ -57,7 +57,9 @@ MIGRATIONS = [
     """,
     """
     ALTER TABLE reading_positions ADD COLUMN started INTEGER NOT NULL DEFAULT 0;
-    ALTER TABLE reader_tabs ADD COLUMN joined_at TEXT;  -- NULL: open since before it was kept
+    UPDATE reading_positions SET started = 1
+        WHERE locator_type = 'page' AND CAST(locator_value AS INTEGER) > 1;
+    ALTER TABLE reader_tabs ADD COLUMN joined_at TEXT;  -- set at every launch, see restart_tab_minutes
     """,
 ]
 
@@ -223,6 +225,12 @@ class ReaderStateStore:
                 (limit,),
             ).fetchall()
         return [book_id for (book_id,) in rows]
+
+    def restart_tab_minutes(self, now: str) -> None:
+        """At launch, every Reader Tab counts as opened now: time the app wasn't running
+        doesn't count towards a Book being started."""
+        with self._lock, self._db:
+            self._db.execute("UPDATE reader_tabs SET joined_at = ?", (now,))
 
     def tab_joined_at(self, book_id: str) -> str | None:
         """When the Book's Reader Tab was opened, if it is open."""

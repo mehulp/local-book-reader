@@ -173,3 +173,46 @@ def test_each_entry_says_which_page_of_how_many(library, start_app, clock):
     assert (entry["title"], entry["author"], entry["page_count"]) == ("Kim", "Rudyard Kipling", 10)
     assert entry["position"]["locator"] == {"type": "page", "value": 7}
     assert entry["cover_url"] == f"/api/books/{entry['book_id']}/cover"
+
+
+def test_a_tab_restored_at_launch_counts_its_minute_from_the_launch(library, start_app, clock):
+    library.pdf("Fiction/Kim.pdf", pages=10)
+    reader = Reader(start_app(clock))
+    reader.open_book("Kim")  # glanced at, and the window closed with the tab open
+    clock.advance(seconds=5)
+
+    clock.advance(days=1)
+    reader = Reader(start_app(clock))  # the next launch; the tab comes back
+    clock.advance(seconds=10)
+    reader.read("Kim", 1, scroll_ratio=0.2)
+    assert reader.continue_reading() == []
+
+    clock.advance(seconds=50)
+    reader.read("Kim", 1, scroll_ratio=0.4)
+    assert reader.continue_reading() == ["Kim"]
+
+
+def test_books_read_before_started_was_kept_are_continue_reading(library, config, start_app):
+    """Builds a Reader State as it was before Started (migrations 1 to 4), since no API
+    makes one; what it shows is checked through the API."""
+    import sqlite3
+
+    from reader.fingerprint import book_id
+    from reader.store import MIGRATIONS
+
+    kim = library.pdf("Fiction/Kim.pdf", pages=10)
+    shogun = library.pdf("Fiction/Shogun.pdf", pages=10)
+    config.reader_state_dir.mkdir()
+    db = sqlite3.connect(config.reader_state_dir / "reader.db")
+    for version, script in enumerate(MIGRATIONS[:4], start=1):
+        db.executescript(f"BEGIN; {script} PRAGMA user_version = {version}; COMMIT;")
+    for path, page in ((kim, 7), (shogun, 1)):
+        db.execute("INSERT INTO books (book_id, format) VALUES (?, 'pdf')", (book_id(path),))
+        db.execute(
+            "INSERT INTO reading_positions VALUES (?, 'pdf', 'page', ?, 'auto', 0.5, '2026-11-30T10:00:00.000+00:00', 'old', 1)",
+            (book_id(path), str(page)),
+        )
+    db.commit()
+    db.close()
+
+    assert Reader(start_app()).continue_reading() == ["Kim"]
