@@ -5,7 +5,9 @@ case-insensitively (Windows file names are), so a case-only rename is not a move
 """
 
 import sqlite3
+import string
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -61,7 +63,22 @@ MIGRATIONS = [
         WHERE locator_type = 'page' AND CAST(locator_value AS INTEGER) > 1;
     ALTER TABLE reader_tabs ADD COLUMN joined_at TEXT;  -- set at every launch, see restart_tab_minutes
     """,
+    """
+    CREATE TABLE carried_over (
+        old_book_id TEXT PRIMARY KEY REFERENCES books (book_id),
+        new_book_id TEXT NOT NULL REFERENCES books (book_id)
+    );
+    """,
 ]
+
+_ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+
+
+def path_key(rel_path: str) -> str:
+    """How the Reader State compares relative paths: as SQLite's NOCASE does, folding
+    A-Z only. (Folding more, as str.casefold does, would make "Straße" and "Strasse"
+    one path.)"""
+    return rel_path.translate(_ASCII_LOWER)
 
 
 @dataclass(frozen=True)
@@ -117,9 +134,21 @@ class ReaderStateStore:
         with self._lock:
             self._db.close()
 
-    def replace_book_files(self, files: list[BookFileRecord]) -> None:
+    def book_files(self) -> dict[str, BookFileRecord]:
+        """Every Book File as of the last scan, by relative path."""
+        with self._lock:
+            rows = self._db.execute("SELECT rel_path, book_id, size, mtime_ns, category FROM book_files").fetchall()
+        return {row[0]: BookFileRecord(*row) for row in rows}
+
+    def replace_book_files(
+        self, files: list[BookFileRecord], carry_overs: Sequence[tuple[str, str]] = ()
+    ) -> None:
         """Record exactly these Book Files as what is on disk now. Books are never
-        deleted: a Book that loses all its files stays known."""
+        deleted: a Book that loses all its files stays known.
+
+        For each (old, new) pair in `carry_overs`, the new Book gets a copy of the old
+        one's Reading Position, and takes over its Reader Tab, unless it has its own. The
+        old Book, now Missing, keeps its position in case its content comes back."""
         with self._lock, self._db:
             self._db.execute("DELETE FROM book_files")
             self._db.executemany(
@@ -131,6 +160,24 @@ class ReaderStateStore:
                 " VALUES (?, ?, ?, ?, ?)",
                 [(f.rel_path, f.book_id, f.size, f.mtime_ns, f.category) for f in files],
             )
+            for old, new in carry_overs:
+                # OR IGNORE: a Book that already has a position, or a tab, keeps its own.
+                self._db.execute(
+                    "INSERT OR IGNORE INTO reading_positions (book_id, format, locator_type,"
+                    " locator_value, zoom, scroll_ratio, last_read_at, writer, sequence, started)"
+                    " SELECT ?, format, locator_type, locator_value, zoom, scroll_ratio,"
+                    " last_read_at, writer, sequence, started FROM reading_positions WHERE book_id = ?",
+                    (new, old),
+                )
+                self._db.execute(
+                    "INSERT OR REPLACE INTO carried_over (old_book_id, new_book_id) VALUES (?, ?)", (old, new)
+                )
+                self._db.execute("UPDATE OR IGNORE reader_tabs SET book_id = ? WHERE book_id = ?", (new, old))
+                self._db.execute(
+                    "UPDATE reader_tab_set SET active_book_id = ? WHERE active_book_id = ?"
+                    " AND ? NOT IN (SELECT book_id FROM reader_tabs)",
+                    (new, old, old),
+                )
 
     def books_with_files(self) -> list[StoredBook]:
         return self._books_with_files("")
@@ -267,6 +314,29 @@ class ReaderStateStore:
                 " VALUES (1, ?, ?, ?)",
                 (tabs.active, writer, sequence),
             )
+
+    def current_book_id(self, book_id: str) -> str:
+        """The Book that stands for this one now: itself, unless it has no Book File and
+        its place was carried over to another Book (followed through any later
+        replacements). A save sent for a Book just before its file was replaced then
+        reaches the Book that replaced it."""
+        seen = set()
+        with self._lock:
+            while book_id not in seen:
+                seen.add(book_id)
+                if self._db.execute("SELECT 1 FROM book_files WHERE book_id = ? LIMIT 1", (book_id,)).fetchone():
+                    return book_id
+                row = self._db.execute(
+                    "SELECT new_book_id FROM carried_over WHERE old_book_id = ?", (book_id,)
+                ).fetchone()
+                if row is None:
+                    return book_id
+                book_id = row[0]
+        return book_id
+
+    def is_known(self, book_id: str) -> bool:
+        """A Book the Reader State knows: on the Shelf, or Missing."""
+        return bool(self.known_book_ids([book_id]))
 
     def known_book_ids(self, book_ids: list[str]) -> set[str]:
         """Which of these are Books the Reader State knows, Missing Books included."""

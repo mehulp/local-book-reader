@@ -4,6 +4,9 @@ Finds every `.pdf` (in any case) recursively, skipping Excluded Folders and ever
 dot-folder (which covers `.reader_state`). The Category is the first path segment, or
 Uncategorized for a file directly in the Library Root.
 
+A file replaced in place, with new content at the same relative path, hands its
+Reading Position on to the new Book (ADR 0001): see `carry_overs`.
+
 Each Book is inspected once (page count and Cover); a Book ID is derived from content,
 so what's inside never changes. Unreadable files are recorded, never fatal. A file
 that's missing or locked when inspected, or a Cover that can't be saved, records nothing
@@ -19,7 +22,7 @@ from reader.config import Config
 from reader.covers import Covers
 from reader.fingerprint import book_id
 from reader.inspection import UnreadablePdf, inspect_pdf
-from reader.store import BookFileRecord, ReaderStateStore, StoredBook
+from reader.store import BookFileRecord, ReaderStateStore, StoredBook, path_key
 
 UNCATEGORIZED = "Uncategorized"
 PROGRESS_EVERY = 100  # Books between progress lines while inspecting
@@ -29,6 +32,8 @@ log = logging.getLogger(__name__)
 
 def scan(config: Config, store: ReaderStateStore, covers: Covers) -> None:
     excluded = {_normalise(folder) for folder in config.excluded_folders}
+    before = store.book_files()
+    known_at = {path_key(rel_path): record for rel_path, record in before.items()}
     records = []
     for path, rel_path in _pdfs_under(config.library_root, excluded):
         try:
@@ -43,8 +48,14 @@ def scan(config: Config, store: ReaderStateStore, covers: Covers) -> None:
                 )
             )
         except OSError:
-            continue  # vanished or unreadable mid-scan; a later scan picks it up
-    store.replace_book_files(records)
+            # Listed but can't be read: locked by a copy or a sync tool, or gone a moment
+            # ago. Keep what the last scan knew, so its Book doesn't go Missing and a
+            # replacement still carries over when the next scan can read it.
+            if (known := known_at.get(path_key(rel_path))) is not None:
+                records.append(known)
+    store.replace_book_files(
+        records, carry_overs({rel_path: record.book_id for rel_path, record in before.items()}, records)
+    )
     _inspect_new_books(config, store, covers)
 
 
@@ -82,6 +93,26 @@ def _inspect(config: Config, store: ReaderStateStore, covers: Covers, book: Stor
         return
 
 
+def carry_overs(before: dict[str, str], now: list[BookFileRecord]) -> list[tuple[str, str]]:
+    """(old, new) Book ID pairs whose Reading Position moves: a Book ID that has just
+    appeared, at exactly the relative path of a Book that has just disappeared. `before`
+    maps each relative path to its Book ID as of the last scan."""
+    old_at = {path_key(rel_path): old for rel_path, old in before.items()}
+    present_before = set(before.values())
+    present_now = {record.book_id for record in now}
+    pairs = []
+    for record in now:
+        old = old_at.get(path_key(record.rel_path))
+        if (
+            old is not None
+            and old != record.book_id
+            and old not in present_now  # the old Book has no other Book File left
+            and record.book_id not in present_before  # and the new one is new here
+        ):
+            pairs.append((old, record.book_id))
+    return pairs
+
+
 def category_of(rel_path: str) -> str:
     folder, separator, _ = rel_path.partition("/")
     return folder if separator else UNCATEGORIZED
@@ -98,11 +129,11 @@ def _pdfs_under(root: Path, excluded: set[str]) -> Iterator[tuple[Path, str]]:
         for entry in entries:
             rel_path = f"{rel_dir}/{entry.name}" if rel_dir else entry.name
             if entry.is_dir(follow_symlinks=False):
-                if not entry.name.startswith(".") and rel_path.casefold() not in excluded:
+                if not entry.name.startswith(".") and path_key(rel_path) not in excluded:
                     pending.append((Path(entry.path), rel_path))
             elif entry.is_file() and entry.name.lower().endswith(".pdf"):
                 yield Path(entry.path), rel_path
 
 
 def _normalise(folder: str) -> str:
-    return folder.replace("\\", "/").strip("/").casefold()
+    return path_key(folder.replace("\\", "/").strip("/"))
