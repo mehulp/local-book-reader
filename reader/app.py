@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from reader import positions
+from reader import positions, reader_tabs
 from reader.config import Config
 from reader.covers import Covers
 from reader.scanner import scan
@@ -96,6 +96,20 @@ def create_app(config: Config) -> FastAPI:
         # The store blocks on SQLite, so keep it off the event loop, as plain-def routes are.
         await run_in_threadpool(known_book, request, book_id)
         await run_in_threadpool(store_of(request).save_position, book_id, position.to_stored())
+        return Response(status_code=204)
+
+    @app.get("/api/reader-tabs")
+    def tab_set(request: Request) -> dict:
+        return reader_tabs.to_api(store_of(request).reader_tabs())
+
+    # The whole set at once: the UI saves it on every change. No per-tab route.
+    @app.put("/api/reader-tabs", status_code=204)
+    def replace_tab_set(tab_set: reader_tabs.TabSet, request: Request) -> Response:
+        store = store_of(request)
+        unknown = set(tab_set.book_ids) - store.known_book_ids(tab_set.book_ids)
+        if unknown:
+            raise HTTPException(status_code=422, detail=f"No such Books: {sorted(unknown)}")
+        store.replace_reader_tabs(tab_set.to_stored(), tab_set.writer, tab_set.sequence)
         return Response(status_code=204)
 
     def parse_position(body: bytes) -> positions.PdfPosition:

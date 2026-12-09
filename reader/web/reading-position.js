@@ -7,16 +7,12 @@
 // 3. Save only what changed, at most once every 2 s, and flush at once when asked
 //    (window hidden or closing, Book closed).
 
+import { stamped } from "./writer.js";
+
 const SAVE_INTERVAL_MS = 2000;
 const ZOOM_MODES = ["page-width", "page-fit", "page-actual", "auto"];
 const SCROLL_VERTICAL = 0; // PDF.js ScrollMode.VERTICAL
 const SPREAD_NONE = 0; // PDF.js SpreadMode.NONE
-
-// Each page load of the reader is one writer, numbering its saves. Two saves can arrive
-// out of order (a throttled save, then the flush as the window closes), and the server
-// keeps the later one.
-const WRITER = crypto.randomUUID();
-let sequence = 0;
 
 // The latest position sent for each Book during this page load. Reopening a Book uses
 // it over the server's copy, which may not have received that save yet.
@@ -67,7 +63,7 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
     clearTimeout(timer);
     timer = null;
     if (!unsent) return;
-    const body = JSON.stringify({ ...unsent, writer: WRITER, sequence: ++sequence });
+    const body = stamped(unsent);
     latestSent.set(positionUrl, unsent);
     unsent = null;
     lastSentAt = Date.now();

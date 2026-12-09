@@ -1,9 +1,10 @@
 """Every Book reopens at its exact Reading Position (ADR 0004, ADR 0005)."""
 
 import json
-import re
 
-from playwright.sync_api import FrameLocator, Page, expect
+from playwright.sync_api import Page, expect
+
+from tests.browser.reader_ui import active_viewer, close_book, open_book, show_shelf
 
 # Where a page's top edge sits, in pixels from the top of the viewer's scrolling area.
 PAGE_TOP_ON_SCREEN = """([number]) => {
@@ -25,15 +26,8 @@ def record_saves(page: Page) -> list[dict]:
     return saves
 
 
-def open_book(page: Page, title: str) -> FrameLocator:
-    page.get_by_role("button", name=re.compile(f"^{title}")).click()
-    viewer = page.frame_locator("#viewer")
-    expect(viewer.locator('.page[data-page-number="1"]')).to_be_attached()
-    return viewer
-
-
 def viewer_eval(page: Page, script: str, *args):
-    return page.frame_locator("#viewer").locator("body").evaluate(
+    return active_viewer(page).locator("body").evaluate(
         f"(_, args) => ({script})(args)", list(args)
     )
 
@@ -57,9 +51,11 @@ def wait_until_page_top_is(page: Page, number: int, expected: float) -> None:
     viewer_eval(
         page,
         f"""async ([number, expected]) => {{
-            const topOf = {PAGE_TOP_ON_SCREEN};
+            const pageTop = {PAGE_TOP_ON_SCREEN};
+            // NaN until the viewer has laid out its pages (a rebuilt viewer takes a moment).
+            const topOf = (args) => {{ try {{ return pageTop(args); }} catch {{ return NaN; }} }};
             const deadline = performance.now() + 10000;
-            while (Math.abs(topOf([number]) - expected) > 2) {{
+            while (!(Math.abs(topOf([number]) - expected) <= 2)) {{
                 if (performance.now() > deadline) throw new Error(`page top is ${{topOf([number])}}, wanted ${{expected}}`);
                 await new Promise(resolve => setTimeout(resolve, 50));
             }}
@@ -83,7 +79,7 @@ def test_a_book_reopens_on_the_same_page_at_the_same_offset(page: Page, library,
     saves = record_saves(page)
     page.goto(serve())
     open_book(page, "Kim")
-    expect(page.frame_locator("#viewer").locator('.page[data-page-number="1"] .textLayer')).to_contain_text("Kim")
+    expect(active_viewer(page).locator('.page[data-page-number="1"] .textLayer')).to_contain_text("Kim")
 
     scroll_to(page, 7, 0.4)
     page_7_top = viewer_eval(page, PAGE_TOP_ON_SCREEN, 7)
@@ -106,7 +102,7 @@ def test_fit_width_is_still_fit_width_after_resizing_and_reopening(page: Page, l
 
     viewer.locator("#scaleSelect").select_option("page-width")
     wait_for_save(page, saves, lambda save: save["zoom"] == "page-width")
-    page.get_by_role("button", name="← Shelf").click()
+    close_book(page, "Kim")  # its viewer goes; reopening rebuilds it from the saved place
     page.set_viewport_size({"width": 900, "height": 700})
     open_book(page, "Kim")
 
@@ -147,17 +143,17 @@ def test_no_save_is_sent_when_nothing_has_changed(page: Page, library, serve):
     page_4_top = viewer_eval(page, PAGE_TOP_ON_SCREEN, 4)
     wait_for_save(page, saves, lambda save: save["locator"]["value"] == 4)
     page.wait_for_timeout(2500)  # let any throttled save go out
-    page.get_by_role("button", name="← Shelf").click()
+    close_book(page, "Kim")
     saves.clear()
 
     open_book(page, "Kim")  # restored, then left alone
     wait_until_page_top_is(page, 4, page_4_top)
     page.wait_for_timeout(2500)
-    page.get_by_role("button", name="← Shelf").click()
+    close_book(page, "Kim")
     open_book(page, "Shogun")  # never read, and left at its start
-    expect(page.frame_locator("#viewer").locator(".textLayer").first).to_contain_text("Shogun")
+    expect(active_viewer(page).locator(".textLayer").first).to_contain_text("Shogun")
     page.wait_for_timeout(2500)
-    page.get_by_role("button", name="← Shelf").click()
+    close_book(page, "Shogun")
 
     assert saves == []
 
@@ -170,11 +166,11 @@ def test_each_book_keeps_its_own_zoom(page: Page, library, serve):
     for title, zoom in (("Kim", "page-fit"), ("Shogun", "1.5")):
         open_book(page, title).locator("#scaleSelect").select_option(zoom)
         wait_for_save(page, saves, lambda save, zoom=zoom: str(save["zoom"]) in (zoom, "150"))
-        page.get_by_role("button", name="← Shelf").click()
+        close_book(page, title)
 
     for title, zoom in (("Kim", "page-fit"), ("Shogun", "1.5")):
         expect(open_book(page, title).locator("#scaleSelect")).to_have_value(zoom)
-        page.get_by_role("button", name="← Shelf").click()
+        close_book(page, title)
 
 
 def test_reopening_at_once_lands_on_the_latest_place_even_before_its_save_arrives(
@@ -189,7 +185,7 @@ def test_reopening_at_once_lands_on_the_latest_place_even_before_its_save_arrive
     page.route("**/position", lambda route: route.abort() if route.request.method != "GET" else route.fallback())
     scroll_to(page, 40, 0.5)
     page_40_top = viewer_eval(page, PAGE_TOP_ON_SCREEN, 40)
-    page.get_by_role("button", name="← Shelf").click()
+    close_book(page, "Kim")  # its viewer goes; reopening rebuilds it
 
     open_book(page, "Kim")
 
@@ -227,7 +223,7 @@ def test_a_book_with_pages_of_different_sizes_reopens_at_the_same_offset(page: P
     scroll_to(page, 20, 0.6)
     page_20_top = viewer_eval(page, PAGE_TOP_ON_SCREEN, 20)
     wait_for_save(page, saves, lambda save: save["locator"]["value"] == 20)
-    page.get_by_role("button", name="← Shelf").click()
+    close_book(page, "Kim")
     saves.clear()
 
     open_book(page, "Kim")
@@ -255,6 +251,6 @@ def test_another_pdf_opened_inside_the_viewer_never_moves_the_books_place(
     expect(viewer.locator('.page[data-page-number="1"] .textLayer')).to_contain_text("Leaflet")
     scroll_to(page, 2, 0.5)
     page.wait_for_timeout(2500)
-    page.get_by_role("button", name="← Shelf").click()
+    show_shelf(page)
 
     assert saves == []
