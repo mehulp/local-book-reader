@@ -1,9 +1,11 @@
+import os
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+from reader import scanner
 from reader.app import create_app
 from reader.config import Config
 from tests.library import SampleLibrary
@@ -34,3 +36,25 @@ def start_app(config: Config) -> Iterator[Callable[[], TestClient]]:
     yield start
     for client in clients:
         client.__exit__(None, None, None)
+
+
+@pytest.fixture
+def locked_when_inspected(monkeypatch) -> set[Path]:
+    """PDFs added to this set are found by the scan but can't be opened by the time
+    they're inspected, as when Windows has a file locked mid-download or mid-sync."""
+    if os.geteuid() == 0:
+        pytest.skip("root ignores file permissions")
+    locked: set[Path] = set()
+    inspect_pdf = scanner.inspect_pdf
+
+    def inspect_while_locked(path: Path):
+        if path not in locked:
+            return inspect_pdf(path)
+        path.chmod(0)
+        try:
+            return inspect_pdf(path)
+        finally:
+            path.chmod(0o644)
+
+    monkeypatch.setattr(scanner, "inspect_pdf", inspect_while_locked)
+    return locked

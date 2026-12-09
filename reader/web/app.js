@@ -9,6 +9,7 @@ const shelfStatus = document.getElementById("shelf-status");
 const bookList = document.getElementById("books");
 const readerSection = document.getElementById("reader");
 const viewer = document.getElementById("viewer");
+const unreadablePanel = document.getElementById("unreadable");
 
 configureEmbeddedViewers();
 backButton.addEventListener("click", showShelf);
@@ -28,32 +29,62 @@ async function loadShelf() {
 }
 
 function renderShelf(books) {
-  bookList.replaceChildren(
-    ...books.map((book) => {
-      const title = document.createElement("span");
-      title.className = "book-title";
-      title.textContent = book.title;
+  bookList.replaceChildren(...books.map(bookCard));
+}
 
-      const categories = document.createElement("span");
-      categories.className = "book-categories";
-      categories.textContent = book.categories.join(" · ");
+function bookCard(book) {
+  const cover = document.createElement("img");
+  cover.className = "book-cover";
+  cover.src = book.cover_url;
+  cover.alt = ""; // the Title and Author next to it say what it is
+  cover.loading = "lazy";
 
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "book";
-      button.dataset.bookId = book.book_id;
-      button.append(title, categories);
-      button.addEventListener("click", () => openBook(book));
-
-      const item = document.createElement("li");
-      item.append(button);
-      return item;
-    }),
+  const pages = pagesText(book);
+  const details = document.createElement("span");
+  details.className = "book-details";
+  details.append(
+    textSpan("book-title", book.title),
+    ...(book.author ? [textSpan("book-author", book.author)] : []),
+    ...(pages ? [textSpan("book-pages", pages)] : []),
+    textSpan("book-categories", book.categories.join(" · ")),
   );
+
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = book.unreadable ? "book unreadable-book" : "book";
+  button.dataset.bookId = book.book_id;
+  button.append(cover, details);
+  button.addEventListener("click", () => openBook(book));
+
+  const item = document.createElement("li");
+  item.append(button);
+  return item;
+}
+
+function textSpan(className, text) {
+  const span = document.createElement("span");
+  span.className = className;
+  span.textContent = text;
+  return span;
+}
+
+// Nothing when the page count isn't known yet (the Book couldn't be inspected so far).
+function pagesText(book) {
+  if (book.unreadable) return "Can't be opened";
+  if (book.page_count == null) return null;
+  return book.page_count === 1 ? "1 page" : `${book.page_count} pages`;
 }
 
 function openBook(book) {
-  viewer.src = `${VIEWER_URL}?file=${encodeURIComponent(book.content_url)}`;
+  if (book.unreadable) {
+    viewer.src = "about:blank";
+    viewer.hidden = true;
+    unreadablePanel.hidden = false;
+  } else {
+    viewer.src = `${VIEWER_URL}?file=${encodeURIComponent(book.content_url)}`;
+    viewer.hidden = false;
+    unreadablePanel.hidden = true;
+  }
   heading.textContent = book.title;
   shelfSection.hidden = true;
   readerSection.hidden = false;

@@ -3,20 +3,31 @@
 Finds every `.pdf` (in any case) recursively, skipping Excluded Folders and every
 dot-folder (which covers `.reader_state`). The Category is the first path segment, or
 Uncategorized for a file directly in the Library Root.
+
+Each Book is inspected once (page count and Cover); a Book ID is derived from content,
+so what's inside never changes. Unreadable files are recorded, never fatal. A file
+that's missing or locked when inspected, or a Cover that can't be saved, records nothing
+and is tried again on the next scan.
 """
 
+import logging
 import os
 from collections.abc import Iterator
 from pathlib import Path
 
 from reader.config import Config
+from reader.covers import Covers
 from reader.fingerprint import book_id
-from reader.store import BookFileRecord, ReaderStateStore
+from reader.inspection import UnreadablePdf, inspect_pdf
+from reader.store import BookFileRecord, ReaderStateStore, StoredBook
 
 UNCATEGORIZED = "Uncategorized"
+PROGRESS_EVERY = 100  # Books between progress lines while inspecting
+
+log = logging.getLogger(__name__)
 
 
-def scan(config: Config, store: ReaderStateStore) -> None:
+def scan(config: Config, store: ReaderStateStore, covers: Covers) -> None:
     excluded = {_normalise(folder) for folder in config.excluded_folders}
     records = []
     for path, rel_path in _pdfs_under(config.library_root, excluded):
@@ -34,6 +45,41 @@ def scan(config: Config, store: ReaderStateStore) -> None:
         except OSError:
             continue  # vanished or unreadable mid-scan; a later scan picks it up
     store.replace_book_files(records)
+    _inspect_new_books(config, store, covers)
+
+
+def _inspect_new_books(config: Config, store: ReaderStateStore, covers: Covers) -> None:
+    pending = [
+        book
+        for book in store.books_with_files()
+        if not (book.inspected and (book.unreadable or covers.has(book.book_id)))
+    ]
+    if pending:
+        # Can take minutes for a whole Library (first start); background scanning is #9.
+        log.info("Reading page counts and Covers of %d Books", len(pending))
+    for done, book in enumerate(pending, start=1):
+        _inspect(config, store, covers, book)
+        if done % PROGRESS_EVERY == 0 or done == len(pending):
+            log.info("Read %d of %d Books", done, len(pending))
+
+
+def _inspect(config: Config, store: ReaderStateStore, covers: Covers, book: StoredBook) -> None:
+    for rel_path in book.rel_paths:
+        try:
+            inspection = inspect_pdf(config.library_root / rel_path)
+        except OSError:
+            continue  # missing or locked right now: try another copy, or the next scan
+        except UnreadablePdf:
+            # A Book that read fine once has the same content still, so it stays readable.
+            if not book.inspected:
+                store.record_inspection(book.book_id, page_count=None)
+            return
+        try:
+            covers.save(book.book_id, inspection.cover_jpeg)
+        except OSError:
+            pass  # the placeholder stands in, and the next scan tries again
+        store.record_inspection(book.book_id, page_count=inspection.page_count)
+        return
 
 
 def category_of(rel_path: str) -> str:

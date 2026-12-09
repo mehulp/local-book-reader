@@ -7,13 +7,13 @@ dependencies = [
     "fastapi>=0.165",
     "starlette>=1.10",  # FileResponse serves HTTP Range requests natively from here on
     "uvicorn>=0.56",
+    "pymupdf>=2.2",  # page counts and Covers (AGPL; fine for this personal, undistributed tool)
 ]
 
 [project.optional-dependencies]
 dev = [
     "httpx2",  # what starlette.testclient expects now
     "playwright",
-    "pymupdf",  # generates the sample libraries in tests
     "pytest",
     "pytest-playwright",
 ]

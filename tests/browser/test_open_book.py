@@ -8,7 +8,7 @@ def test_clicking_a_book_on_the_shelf_shows_its_first_page(page: Page, library, 
     library.pdf("Non-fiction/Sapiens - Yuval Noah Harari_498pages.pdf")
 
     page.goto(serve())
-    page.get_by_role("button", name=re.compile("Kim - Rudyard Kipling")).click()
+    page.get_by_role("button", name=re.compile("^Kim")).click()
 
     first_page = page.frame_locator("#viewer").locator('.page[data-page-number="1"]')
     expect(first_page.locator("canvas")).to_be_visible()

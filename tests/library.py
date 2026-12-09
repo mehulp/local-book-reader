@@ -16,17 +16,41 @@ class SampleLibrary:
         self.root = root
         self.root.mkdir(parents=True, exist_ok=True)
 
-    def pdf(self, rel_path: str, pages: int = 1, text: str | None = None) -> Path:
+    def pdf(
+        self,
+        rel_path: str,
+        pages: int = 1,
+        text: str | None = None,
+        password: str | None = None,
+        owner_password: str | None = None,
+        page_size: tuple[float, float] = (595, 842),
+    ) -> Path:
         """Write a real PDF. Each page carries `text` (default: the file's name) and its
-        page number, so different rel_paths give different content."""
+        page number, so different rel_paths give different content. With `password`,
+        the PDF can't be opened without it. With only `owner_password`, it opens freely
+        but forbids printing, copying and editing. `page_size` is (width, height) in
+        points; the default is A4."""
         path = self._prepare(rel_path)
         label = text if text is not None else Path(rel_path).stem
         doc = pymupdf.open()
         for number in range(1, pages + 1):
-            page = doc.new_page()
+            page = doc.new_page(width=page_size[0], height=page_size[1])
             page.insert_text((72, 72), f"{label} - page {number}", fontsize=14)
-        doc.save(path)
+        if password:
+            doc.save(path, encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw=password, owner_pw=password)
+        elif owner_password:
+            doc.save(path, encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw=owner_password, permissions=0)
+        else:
+            doc.save(path)
         doc.close()
+        return path
+
+    def truncated_pdf(self, rel_path: str, keep_bytes: int = 100) -> Path:
+        """A PDF cut off right after its start, as from a download that barely began.
+        Nothing is left to repair, so it can't be opened. (Milder truncation is often
+        repaired on open and then counts as readable.)"""
+        path = self.pdf(rel_path, pages=5)
+        path.write_bytes(path.read_bytes()[:keep_bytes])
         return path
 
     def file(self, rel_path: str, content: bytes = b"") -> Path:
