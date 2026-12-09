@@ -18,6 +18,18 @@ def test_a_card_shows_the_cover_title_author_and_page_count(page: Page, library,
     page.wait_for_function("img => img.complete && img.naturalWidth > 0", arg=cover.element_handle())
 
 
+def test_a_card_whose_page_count_is_not_known_yet_shows_no_page_count(
+    page: Page, library, serve, locked_when_inspected
+):
+    locked_when_inspected.add(library.pdf("Fiction/Kim - Rudyard Kipling_351pages.pdf", pages=3))
+
+    page.goto(serve())
+
+    card = page.get_by_role("button", name=re.compile("^Kim"))
+    expect(card.locator(".book-author")).to_have_text("Rudyard Kipling")
+    expect(card.locator(".book-pages")).to_have_count(0)
+
+
 def test_opening_an_unreadable_book_shows_a_message_not_the_viewer(page: Page, library, serve):
     library.pdf("Fiction/Locked - Someone_100pages.pdf", password="secret")
     library.pdf("Fiction/Kim.pdf", text="Kim")

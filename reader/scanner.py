@@ -5,7 +5,9 @@ dot-folder (which covers `.reader_state`). The Category is the first path segmen
 Uncategorized for a file directly in the Library Root.
 
 Each Book is inspected once (page count and Cover); a Book ID is derived from content,
-so what's inside never changes. Unreadable files are recorded, never fatal.
+so what's inside never changes. Unreadable files are recorded, never fatal. A file
+that's missing or locked when inspected, or a Cover that can't be saved, records nothing
+and is tried again on the next scan.
 """
 
 import os
@@ -16,7 +18,7 @@ from reader.config import Config
 from reader.covers import Covers
 from reader.fingerprint import book_id
 from reader.inspection import UnreadablePdf, inspect_pdf
-from reader.store import BookFileRecord, ReaderStateStore
+from reader.store import BookFileRecord, ReaderStateStore, StoredBook
 
 UNCATEGORIZED = "Uncategorized"
 
@@ -46,13 +48,26 @@ def _inspect_new_books(config: Config, store: ReaderStateStore, covers: Covers) 
     for book in store.books_with_files():
         if book.inspected and (book.unreadable or covers.has(book.book_id)):
             continue
+        _inspect(config, store, covers, book)
+
+
+def _inspect(config: Config, store: ReaderStateStore, covers: Covers, book: StoredBook) -> None:
+    for rel_path in book.rel_paths:
         try:
-            inspection = inspect_pdf(config.library_root / book.rel_paths[0])
+            inspection = inspect_pdf(config.library_root / rel_path)
+        except OSError:
+            continue  # missing or locked right now: try another copy, or the next scan
         except UnreadablePdf:
-            store.record_inspection(book.book_id, page_count=None)
-            continue
-        covers.save(book.book_id, inspection.cover_jpeg)
+            # A Book that read fine once has the same content still, so it stays readable.
+            if not book.inspected:
+                store.record_inspection(book.book_id, page_count=None)
+            return
+        try:
+            covers.save(book.book_id, inspection.cover_jpeg)
+        except OSError:
+            pass  # the placeholder stands in, and the next scan tries again
         store.record_inspection(book.book_id, page_count=inspection.page_count)
+        return
 
 
 def category_of(rel_path: str) -> str:

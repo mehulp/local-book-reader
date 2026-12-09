@@ -1,5 +1,8 @@
 """Titles and Authors from file names, real page counts, Covers and Unreadable Books."""
 
+import os
+
+import pymupdf
 import pytest
 
 from tests.test_shelf import shelf
@@ -111,3 +114,74 @@ def test_an_unknown_books_cover_is_not_found(library, start_app):
     library.pdf("Fiction/Kim.pdf")
 
     assert start_app().get("/api/books/not-a-book/cover").status_code == 404
+
+
+def test_a_pdf_locked_when_inspected_is_not_unreadable_and_is_inspected_next_start(
+    library, start_app, locked_when_inspected
+):
+    locked_when_inspected.add(library.pdf("Fiction/Kim.pdf", pages=2))
+
+    book = shelf(start_app())["Kim"]
+    assert (book["unreadable"], book["page_count"]) == (False, None)
+
+    locked_when_inspected.clear()
+    book = shelf(start_app())["Kim"]
+    assert (book["unreadable"], book["page_count"]) == (False, 2)
+
+
+def test_a_locked_copy_is_passed_over_for_another_copy_of_the_book(
+    library, start_app, locked_when_inspected
+):
+    library.pdf("Fiction/Kim.pdf", pages=2)
+    locked_when_inspected.add(library.copy("Fiction/Kim.pdf", "Classics/Kim.pdf"))
+
+    book = shelf(start_app())["Kim"]
+
+    assert (book["unreadable"], book["page_count"]) == (False, 2)
+
+
+def test_a_readable_book_stays_readable_when_its_cover_is_remade_while_locked(
+    library, config, start_app, locked_when_inspected
+):
+    path = library.pdf("Fiction/Kim.pdf", pages=2)
+    book_id = shelf(start_app())["Kim"]["book_id"]
+    (config.reader_state_dir / "covers" / f"{book_id}.jpg").unlink()
+    locked_when_inspected.add(path)
+
+    client = start_app()
+
+    book = shelf(client)["Kim"]
+    assert (book["unreadable"], book["page_count"]) == (False, 2)
+    assert client.get(book["cover_url"]).headers["content-type"].startswith("image/svg+xml")
+
+
+def test_the_shelf_still_starts_when_covers_cant_be_saved(library, config, start_app):
+    if os.geteuid() == 0:
+        pytest.skip("root ignores file permissions")
+    library.pdf("Fiction/Kim.pdf", pages=2)
+    covers_folder = config.reader_state_dir / "covers"
+    covers_folder.mkdir(parents=True)
+    covers_folder.chmod(0o555)  # as when the drive is full or antivirus blocks the write
+    try:
+        client = start_app()
+        book = shelf(client)["Kim"]
+        assert (book["unreadable"], book["page_count"]) == (False, 2)
+        assert client.get(book["cover_url"]).headers["content-type"].startswith("image/svg+xml")
+    finally:
+        covers_folder.chmod(0o755)
+
+    client = start_app()
+
+    assert client.get(book["cover_url"]).content.startswith(JPEG_MAGIC)
+
+
+@pytest.mark.parametrize("page_size", [(50, 3000), (3000, 50)], ids=["tall", "wide"])
+def test_an_oddly_shaped_first_page_still_gets_a_cover_of_ordinary_size(library, start_app, page_size):
+    library.pdf("Fiction/Strip.pdf", page_size=page_size)
+    client = start_app()
+    book = shelf(client)["Strip"]
+
+    cover = pymupdf.Pixmap(client.get(book["cover_url"]).content)
+
+    assert book["unreadable"] is False
+    assert cover.width <= 300 and cover.height <= 600

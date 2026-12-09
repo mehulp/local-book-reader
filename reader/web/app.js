@@ -39,12 +39,13 @@ function bookCard(book) {
   cover.alt = ""; // the Title and Author next to it say what it is
   cover.loading = "lazy";
 
+  const pages = pagesText(book);
   const details = document.createElement("span");
   details.className = "book-details";
   details.append(
     textSpan("book-title", book.title),
     ...(book.author ? [textSpan("book-author", book.author)] : []),
-    textSpan("book-pages", book.unreadable ? "Can't be opened" : pageCount(book.page_count)),
+    ...(pages ? [textSpan("book-pages", pages)] : []),
     textSpan("book-categories", book.categories.join(" · ")),
   );
 
@@ -67,8 +68,11 @@ function textSpan(className, text) {
   return span;
 }
 
-function pageCount(count) {
-  return count === 1 ? "1 page" : `${count} pages`;
+// Nothing when the page count isn't known yet (the Book couldn't be inspected so far).
+function pagesText(book) {
+  if (book.unreadable) return "Can't be opened";
+  if (book.page_count == null) return null;
+  return book.page_count === 1 ? "1 page" : `${book.page_count} pages`;
 }
 
 function openBook(book) {
