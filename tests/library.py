@@ -5,13 +5,21 @@ something in an Excluded Folder") and this builder writes the files. Nothing her
 touches the real library drive.
 """
 
+import os
 import shutil
+import time
 from pathlib import Path
 
 import pymupdf
 
 
+SETTLED_FOR = 3600  # seconds: what every file written here looks like by default
+
+
 class SampleLibrary:
+    """Every file written here looks as if it was copied in an hour ago, long enough for
+    a scan to take it. `age` makes one look as if it's still being written."""
+
     def __init__(self, root: Path):
         self.root = root
         self.root.mkdir(parents=True, exist_ok=True)
@@ -46,7 +54,7 @@ class SampleLibrary:
         else:
             doc.save(path)
         doc.close()
-        return path
+        return self._settled(path)
 
     def truncated_pdf(self, rel_path: str, keep_bytes: int = 100) -> Path:
         """A PDF cut off right after its start, as from a download that barely began.
@@ -54,23 +62,34 @@ class SampleLibrary:
         repaired on open and then counts as readable.)"""
         path = self.pdf(rel_path, pages=5)
         path.write_bytes(path.read_bytes()[:keep_bytes])
-        return path
+        return self._settled(path)
 
     def file(self, rel_path: str, content: bytes = b"") -> Path:
         """Write a file with exact bytes (EPUB/CSV siblings, or large .pdf files used only
         to exercise the Book ID)."""
         path = self._prepare(rel_path)
         path.write_bytes(content)
-        return path
+        return self._settled(path)
 
     def copy(self, source_rel_path: str, target_rel_path: str) -> Path:
         """Byte-identical copy of an existing file."""
         target = self._prepare(target_rel_path)
         shutil.copyfile(self.root / source_rel_path, target)
-        return target
+        return self._settled(target)
+
+    def age(self, rel_path: str, seconds: float) -> Path:
+        """Make a file look as if it was last written `seconds` ago: a few seconds for one
+        still being copied in, or `SETTLED_FOR` for one that has since settled."""
+        path = self.root / rel_path
+        mtime_ns = time.time_ns() - int(seconds * 1e9)
+        os.utime(path, ns=(mtime_ns, mtime_ns))
+        return path
 
     def bytes_of(self, rel_path: str) -> bytes:
         return (self.root / rel_path).read_bytes()
+
+    def _settled(self, path: Path) -> Path:
+        return self.age(str(path.relative_to(self.root)), SETTLED_FOR)
 
     def _prepare(self, rel_path: str) -> Path:
         path = self.root / rel_path

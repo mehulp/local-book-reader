@@ -6,6 +6,7 @@ startup scan is what notices the change.
 
 import itertools
 import os
+import shutil
 
 import pytest
 
@@ -217,7 +218,7 @@ def test_moving_another_book_onto_a_deleted_books_name_carries_nothing(library, 
 def test_the_replaced_book_keeps_its_own_place_in_case_it_comes_back(library, start_app, tmp_path):
     original = library.pdf("Fiction/Kim.pdf", pages=10, text="the original")
     kept = tmp_path / "original.pdf"
-    kept.write_bytes(original.read_bytes())
+    shutil.copy2(original, kept)  # keeps its time on disk, as a move does
     client = start_app()
     old = shelf(client)["Kim"]["book_id"]
     read_to(client, old, 6)
@@ -265,7 +266,7 @@ def test_a_late_tab_set_naming_the_replaced_book_names_the_new_one(library, star
 def test_once_the_replaced_book_is_back_its_saves_are_its_own(library, start_app, tmp_path):
     original = library.pdf("Fiction/Kim.pdf", pages=10, text="the original")
     kept = tmp_path / "original.pdf"
-    kept.write_bytes(original.read_bytes())
+    shutil.copy2(original, kept)  # keeps its time on disk, as a move does
     client = start_app()
     old = shelf(client)["Kim"]["book_id"]
     read_to(client, old, 6)

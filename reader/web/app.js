@@ -1,3 +1,4 @@
+import { watchScans } from "./library-scans.js";
 import { savesSettled } from "./reading-position.js";
 import { createReaderTabs, fetchTabSet } from "./reader-tabs.js";
 
@@ -6,6 +7,13 @@ const bookList = document.getElementById("books");
 const continueSection = document.getElementById("continue-reading");
 const continueList = document.getElementById("continue-books");
 let refreshes = 0; // Continue Reading loads so far; only the latest is shown
+let shelfLoads = 0; // Shelf loads so far; only the latest is shown
+
+const scans = watchScans({
+  button: document.getElementById("rescan"),
+  indicator: document.getElementById("scan-status"),
+  onShelfChanged: reloadShelf,
+});
 
 const readerTabs = createReaderTabs({
   tabList: document.getElementById("tabs"),
@@ -14,7 +22,10 @@ const readerTabs = createReaderTabs({
   readerSection: document.getElementById("reader"),
   viewers: document.getElementById("viewers"),
   unreadablePanel: document.getElementById("unreadable"),
-  onShelfShown: refreshContinueReading,
+  onShelfShown: () => {
+    refreshContinueReading();
+    scans.check(); // a scan may have started meanwhile, from another window
+  },
 });
 // Closing or hiding the window must not lose the last few seconds of reading. Hiding
 // saves by fetch, so a refresh of Continue Reading on coming back can wait for it;
@@ -30,14 +41,25 @@ start();
 async function start() {
   shelfStatus.textContent = "Loading…";
   const refresh = ++refreshes;
+  const load = ++shelfLoads;
+  await scans.check(); // first, so a scan that changes the Shelf after this load reloads it
   const [books, tabSet, started] = await Promise.all([fetchBooks(), fetchTabSet(), fetchContinueReading()]);
   if (!books) return;
-  renderShelf(books);
+  if (load === shelfLoads) renderShelf(books);
   if (started && refresh === refreshes) renderContinueReading(started);
-  shelfStatus.textContent = books.length === 0 ? "No Books found in the Library." : "";
   if (tabSet) {
     readerTabs.restore(tabSet.book_ids, tabSet.active, new Map(books.map((book) => [book.book_id, book])));
   }
+}
+
+// A scan found new Books, or new Covers and page counts: show the Shelf as it is now.
+// Continue Reading too, as a Book replaced in place carries its Reading Position over.
+async function reloadShelf() {
+  const load = ++shelfLoads;
+  const refresh = ++refreshes;
+  const [books, started] = await Promise.all([fetchBooks(), fetchContinueReading()]);
+  if (books && load === shelfLoads) renderShelf(books);
+  if (started && refresh === refreshes) renderContinueReading(started);
 }
 
 async function fetchBooks() {
@@ -100,6 +122,8 @@ function placeIn(entry) {
 
 function renderShelf(books) {
   bookList.replaceChildren(...books.map(bookCard));
+  // While a first scan is still looking, an empty Shelf says nothing about the Library.
+  shelfStatus.textContent = books.length === 0 && !scans.running ? "No Books found in the Library." : "";
 }
 
 function bookCard(book) {

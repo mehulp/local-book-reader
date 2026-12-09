@@ -16,6 +16,7 @@ from reader import positions, reader_tabs
 from reader.config import Config
 from reader.covers import Covers
 from reader.scanner import scan
+from reader.scans import Scans
 from reader.store import ReaderStateStore, ReaderTabs, StoredBook
 from reader.titles import book_name
 
@@ -35,11 +36,14 @@ def create_app(config: Config, clock: Callable[[], datetime] = utc_now) -> FastA
             raise RuntimeError(f"Library Root not found: {config.library_root}")
         store = ReaderStateStore(config.reader_state_dir / "reader.db")
         covers = Covers(config.reader_state_dir / "covers")
-        scan(config, store, covers)  # at startup, before serving; background scanning comes later
         store.restart_tab_minutes(positions.timestamp(clock()))
+        scans = Scans(lambda progress: scan(config, store, covers, progress))
         app.state.store = store
         app.state.covers = covers
+        app.state.scans = scans
+        scans.start()  # in the background: the Shelf is served at once from what's known
         yield
+        scans.stop()
         store.close()
 
     app = FastAPI(title="Local Book Reader", lifespan=lifespan, docs_url=None, redoc_url=None)
@@ -52,6 +56,17 @@ def create_app(config: Config, clock: Callable[[], datetime] = utc_now) -> FastA
         books = [shelf_entry(book) for book in store_of(request).books_with_files()]
         books.sort(key=lambda book: (book["title"].casefold(), book["book_id"]))
         return {"books": books}
+
+    @app.get("/api/scan-status")
+    def scan_status(request: Request) -> dict:
+        return request.app.state.scans.status()
+
+    # Starts nothing if a scan is running already: that one's result is what to wait for.
+    @app.post("/api/rescan", status_code=202)
+    def rescan(request: Request) -> dict:
+        scans: Scans = request.app.state.scans
+        started = scans.start()
+        return {"started": started, **scans.status()}
 
     @app.get("/api/books/{book_id}/cover")
     def cover(book_id: str, request: Request) -> FileResponse:

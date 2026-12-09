@@ -75,6 +75,30 @@ main { flex: 1; min-height: 0; position: relative; }
 #shelf { position: absolute; inset: 0; overflow: auto; padding: 16px; background: white; }
 #shelf[hidden] { display: none; }
 
+.shelf-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.scan-status { color: var(--muted); font-size: 13px; }
+
+.rescan {
+  font: inherit;
+  font-size: 13px;
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.rescan:hover:not(:disabled) { background: #eaeef2; }
+.rescan:disabled { color: var(--muted); cursor: default; }
+
 .continue-reading { margin-bottom: 20px; }
 .continue-reading h2 { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
 

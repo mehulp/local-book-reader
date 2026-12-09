@@ -1,6 +1,9 @@
 import os
-from datetime import UTC, datetime, timedelta
+import threading
+import time
+from collections import Counter
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -41,20 +44,89 @@ def clock() -> FakeClock:
 
 
 @pytest.fixture
-def start_app(config: Config) -> Iterator[Callable[[], TestClient]]:
+def start_app(config: Config) -> Iterator[Callable[..., TestClient]]:
     """Start the app in process against the sample Library. Build the Library first:
-    the scan runs when the app starts."""
+    a scan starts when the app starts, and by default this waits for it to finish."""
     clients: list[TestClient] = []
 
-    def start(clock: "FakeClock | None" = None) -> TestClient:
+    def start(clock: "FakeClock | None" = None, wait_for_scan: bool = True) -> TestClient:
         client = TestClient(create_app(config, clock=clock) if clock else create_app(config))
         client.__enter__()
         clients.append(client)
+        if wait_for_scan:
+            scan_finished(client)
         return client
 
     yield start
     for client in clients:
         client.__exit__(None, None, None)
+
+
+def scan_finished(client: TestClient) -> dict:
+    """Wait until no scan is running, and return the scan status."""
+    deadline = time.monotonic() + 15
+    while (status := client.get("/api/scan-status").json())["running"]:
+        if time.monotonic() > deadline:
+            pytest.fail(f"The scan didn't finish: {status}")
+        time.sleep(0.02)
+    return status
+
+
+def rescan(client: TestClient) -> dict:
+    """Rescan and wait for it to finish."""
+    assert client.post("/api/rescan").status_code == 202
+    return scan_finished(client)
+
+
+class HeldFingerprints:
+    """Fingerprinting any file in `paths` waits until `release()`, so a test can look at
+    the app while a scan is part-way through. Counts the fingerprints taken of each."""
+
+    def __init__(self) -> None:
+        self.paths: set[Path] = set()
+        self.reached = threading.Event()
+        self.released = threading.Event()
+        self.taken: Counter[Path] = Counter()
+
+    def wait_until_reached(self) -> None:
+        assert self.reached.wait(10), "The scan never reached a held file"
+
+    def release(self) -> None:
+        self.released.set()
+
+
+@pytest.fixture
+def held_fingerprints(monkeypatch) -> Iterator[HeldFingerprints]:
+    held = HeldFingerprints()
+    book_id = scanner.book_id
+
+    def fingerprint(path: Path) -> str:
+        held.taken[path] += 1
+        if path in held.paths:
+            held.reached.set()
+            held.released.wait(15)  # never hangs the app's shutdown for good
+        return book_id(path)
+
+    monkeypatch.setattr(scanner, "book_id", fingerprint)
+    yield held
+    held.release()
+
+
+@pytest.fixture
+def growing_while_fingerprinted(monkeypatch) -> set[Path]:
+    """PDFs added to this set grow just as the scan fingerprints them, as a download still
+    being written does."""
+    growing: set[Path] = set()
+    book_id = scanner.book_id
+
+    def fingerprint(path: Path) -> str:
+        if path in growing:
+            with path.open("ab") as handle:
+                handle.write(b"\n% more of the download")
+        return book_id(path)
+
+    monkeypatch.setattr(scanner, "book_id", fingerprint)
+    return growing
 
 
 @pytest.fixture
