@@ -10,6 +10,7 @@ that's missing or locked when inspected, or a Cover that can't be saved, records
 and is tried again on the next scan.
 """
 
+import logging
 import os
 from collections.abc import Iterator
 from pathlib import Path
@@ -21,6 +22,9 @@ from reader.inspection import UnreadablePdf, inspect_pdf
 from reader.store import BookFileRecord, ReaderStateStore, StoredBook
 
 UNCATEGORIZED = "Uncategorized"
+PROGRESS_EVERY = 100  # Books between progress lines while inspecting
+
+log = logging.getLogger(__name__)
 
 
 def scan(config: Config, store: ReaderStateStore, covers: Covers) -> None:
@@ -45,10 +49,18 @@ def scan(config: Config, store: ReaderStateStore, covers: Covers) -> None:
 
 
 def _inspect_new_books(config: Config, store: ReaderStateStore, covers: Covers) -> None:
-    for book in store.books_with_files():
-        if book.inspected and (book.unreadable or covers.has(book.book_id)):
-            continue
+    pending = [
+        book
+        for book in store.books_with_files()
+        if not (book.inspected and (book.unreadable or covers.has(book.book_id)))
+    ]
+    if pending:
+        # Can take minutes for a whole Library (first start); background scanning is #9.
+        log.info("Reading page counts and Covers of %d Books", len(pending))
+    for done, book in enumerate(pending, start=1):
         _inspect(config, store, covers, book)
+        if done % PROGRESS_EVERY == 0 or done == len(pending):
+            log.info("Read %d of %d Books", done, len(pending))
 
 
 def _inspect(config: Config, store: ReaderStateStore, covers: Covers, book: StoredBook) -> None:

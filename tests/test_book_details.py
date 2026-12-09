@@ -1,6 +1,7 @@
 """Titles and Authors from file names, real page counts, Covers and Unreadable Books."""
 
 import os
+from pathlib import Path
 
 import pymupdf
 import pytest
@@ -52,26 +53,30 @@ def test_every_readable_book_has_a_cover_of_its_first_page(library, start_app):
     assert "immutable" in response.headers["cache-control"]
 
 
-def test_restarting_with_unchanged_files_does_not_remake_covers(library, config, start_app):
+@pytest.fixture
+def covers_folder(config) -> Path:
+    """The Cover cache inside the Reader State. Tests that lose it or block writes to it
+    reach in here because that damage is the situation under test and the API offers no
+    way to cause it. What they check still goes through the API."""
+    return config.reader_state_dir / "covers"
+
+
+def test_restarting_with_unchanged_files_does_not_remake_covers(library, start_app):
     library.pdf("Fiction/Kim - Rudyard Kipling_351pages.pdf")
-    book_id = shelf(start_app())["Kim"]["book_id"]
-    cover_file = config.reader_state_dir / "covers" / f"{book_id}.jpg"
-    made_at = cover_file.stat().st_mtime_ns
+    client = start_app()
+    cover_url = shelf(client)["Kim"]["cover_url"]
+    first_etag = client.get(cover_url).headers["etag"]  # changes when the file is rewritten
 
-    start_app()
-
-    assert cover_file.stat().st_mtime_ns == made_at
+    assert start_app().get(cover_url).headers["etag"] == first_etag
 
 
-def test_a_deleted_cover_is_made_again_on_the_next_start(library, config, start_app):
+def test_a_deleted_cover_is_made_again_on_the_next_start(library, covers_folder, start_app):
     library.pdf("Fiction/Kim.pdf")
     book_id = shelf(start_app())["Kim"]["book_id"]
-    cover_file = config.reader_state_dir / "covers" / f"{book_id}.jpg"
-    cover_file.unlink()
+    (covers_folder / f"{book_id}.jpg").unlink()
 
     client = start_app()
 
-    assert cover_file.is_file()
     assert client.get(f"/api/books/{book_id}/cover").content.startswith(JPEG_MAGIC)
 
 
@@ -96,14 +101,7 @@ def test_password_protected_and_damaged_pdfs_are_unreadable_books(library, start
 
 def test_a_pdf_with_only_an_owner_password_is_readable(library, start_app):
     # Permission-only protection doesn't stop anyone opening the file, PDF.js included.
-    import pymupdf
-
-    path = library.pdf("Fiction/Restricted.pdf", pages=2)
-    document = pymupdf.open(path)
-    restricted = path.with_name("restricted.tmp")
-    document.save(restricted, encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw="owner", permissions=0)
-    document.close()
-    restricted.replace(path)
+    library.pdf("Fiction/Restricted.pdf", pages=2, owner_password="owner")
 
     book = shelf(start_app())["Restricted"]
 
@@ -141,11 +139,11 @@ def test_a_locked_copy_is_passed_over_for_another_copy_of_the_book(
 
 
 def test_a_readable_book_stays_readable_when_its_cover_is_remade_while_locked(
-    library, config, start_app, locked_when_inspected
+    library, covers_folder, start_app, locked_when_inspected
 ):
     path = library.pdf("Fiction/Kim.pdf", pages=2)
     book_id = shelf(start_app())["Kim"]["book_id"]
-    (config.reader_state_dir / "covers" / f"{book_id}.jpg").unlink()
+    (covers_folder / f"{book_id}.jpg").unlink()
     locked_when_inspected.add(path)
 
     client = start_app()
@@ -155,11 +153,10 @@ def test_a_readable_book_stays_readable_when_its_cover_is_remade_while_locked(
     assert client.get(book["cover_url"]).headers["content-type"].startswith("image/svg+xml")
 
 
-def test_the_shelf_still_starts_when_covers_cant_be_saved(library, config, start_app):
+def test_the_shelf_still_starts_when_covers_cant_be_saved(library, covers_folder, start_app):
     if os.geteuid() == 0:
         pytest.skip("root ignores file permissions")
     library.pdf("Fiction/Kim.pdf", pages=2)
-    covers_folder = config.reader_state_dir / "covers"
     covers_folder.mkdir(parents=True)
     covers_folder.chmod(0o555)  # as when the drive is full or antivirus blocks the write
     try:
