@@ -32,12 +32,15 @@
       <p id="shelf-status" role="status"></p>
       <ul id="books" class="books"></ul>
     </section>
-    <section id="library-missing" class="library-missing" role="alert" hidden>
-      <h2>Library drive not found</h2>
-      <p>The reader is looking for your Library at <span id="library-root" class="library-root"></span>.
-        Plug its drive in, then press Retry.</p>
+    <section id="library-missing" class="notice" role="alert" aria-labelledby="library-missing-heading" hidden>
+      <h2 id="library-missing-heading">Library drive not found</h2>
+      <p id="library-advice"></p>
       <button type="button" id="library-retry" class="retry">Retry</button>
       <p id="library-retry-status" class="retry-status"></p>
+    </section>
+    <section id="server-stopped" class="notice" role="alert" aria-labelledby="server-stopped-heading" hidden>
+      <h2 id="server-stopped-heading">The reader has stopped</h2>
+      <p>Close this window, then start the reader again.</p>
     </section>
     <section id="reader" aria-label="Reader" hidden>
       <div id="viewers"></div>

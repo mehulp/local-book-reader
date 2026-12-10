@@ -2,7 +2,8 @@
 
 The UI sends a heartbeat about every 15 s. If none arrives for 60 s, the window was
 closed, crashed or killed without the launcher noticing (ADR 0003), so the server stops.
-Startup counts as a heartbeat, so a UI that never opens doesn't keep it running.
+Starting to watch counts as a heartbeat, so a UI that never opens doesn't keep the server
+running.
 
 Silence is measured on its own clock, in seconds (monotonic, so changes to the time of
 day don't count), injectable for tests. A machine waking from sleep must not look like
@@ -32,6 +33,8 @@ class Heartbeat:
         self._thread = threading.Thread(target=self._watch, name="heartbeat", daemon=True)
 
     def start(self) -> None:
+        with self._lock:
+            self._last = self._clock()  # the minute starts now, however long startup took
         self._thread.start()
 
     def beat(self) -> None:

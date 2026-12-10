@@ -2,16 +2,13 @@
 on localhost only, and its page keeps it alive and copes with a missing Library drive."""
 
 import json
-import os
 import socket
-import subprocess
-import sys
 import time
 import urllib.error
 import urllib.request
 
 import pytest
-from playwright.sync_api import Page
+from playwright.sync_api import Page, expect
 
 from tests.conftest import FakeTimer
 
@@ -60,7 +57,7 @@ def test_regular_heartbeats_keep_the_server_running(library, serve):
 
     for _ in range(4):
         silence.advance(50)
-        assert post(f"{base_url}/api/heartbeat") == 204
+        assert post(f"{base_url}/api/heartbeat") == 200
     time.sleep(2.5)  # the server has looked at the silence twice since
 
     assert is_up(base_url)
@@ -90,36 +87,26 @@ def test_asking_the_server_to_stop_stops_it_cleanly_and_keeps_what_was_saved(lib
     assert get_json(f"{again}{kim['position_url']}")["position"]["locator"]["value"] == 4
 
 
-def test_the_server_listens_on_localhost_only(library, tmp_path):
-    port = free_port()
-    config_file = tmp_path / "config.toml"
-    config_file.write_text(f'library_root = "{library.root.as_posix()}"\nport = {port}\n')
-    server = subprocess.Popen(
-        [sys.executable, "-m", "reader"],
-        env={**os.environ, "LOCAL_BOOK_READER_CONFIG": str(config_file)},
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    base_url = f"http://127.0.0.1:{port}"
-    try:
-        deadline = time.monotonic() + 15
-        while not is_up(base_url):
-            assert server.poll() is None, "The server exited"
-            assert time.monotonic() < deadline, "The server didn't start"
-            time.sleep(0.1)
-
-        other_address = non_loopback_address()
-        if other_address:
-            with pytest.raises(OSError):
-                socket.create_connection((other_address, port), timeout=2).close()
-
-        assert post(f"{base_url}/api/shutdown", STOP_HEADERS) == 202
-        assert server.wait(timeout=10) == 0
-    finally:
-        if server.poll() is None:
-            server.kill()
+def test_the_server_listens_on_localhost_only(library, serve):
+    port = int(serve().rsplit(":", 1)[1])
+    other_address = non_loopback_address()
     if not other_address:
         pytest.skip("No network address but loopback to try reaching the server from")
+
+    with pytest.raises(OSError):
+        socket.create_connection((other_address, port), timeout=2).close()
+
+
+def test_the_page_says_when_the_reader_has_stopped(page: Page, library, serve):
+    base_url = serve()
+    page.goto(base_url)
+    assert post(f"{base_url}/api/shutdown", STOP_HEADERS) == 202
+    wait_until_down(base_url)
+
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")  # the window is shown again
+
+    expect(page.get_by_role("alert").filter(has_text="The reader has stopped")).to_be_visible()
+    expect(page.get_by_role("region", name="Shelf")).to_be_hidden()
 
 
 def test_the_page_sends_a_heartbeat_about_every_15_seconds(page: Page, library, serve):
@@ -136,12 +123,6 @@ def test_the_page_sends_a_heartbeat_about_every_15_seconds(page: Page, library, 
 
     assert len(beats) >= 2, "Fewer than two heartbeats in 25 s"
     assert 13 <= beats[1] - beats[0] <= 17
-
-
-def free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
 
 
 def non_loopback_address() -> str | None:

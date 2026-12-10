@@ -11,6 +11,7 @@ from reader.app import create_app, utc_now
 from reader.config import Config
 
 HOST = "127.0.0.1"  # never reachable from another machine
+STOP_WITHIN = 5  # seconds that requests still running get to finish when it stops
 
 
 def build_server(
@@ -23,5 +24,14 @@ def build_server(
         server.should_exit = True  # uvicorn finishes what it's doing, then shuts down
 
     app = create_app(config, clock=clock, stop=stop, heartbeat_clock=heartbeat_clock)
-    server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=config.port, log_level=log_level))
+    server = uvicorn.Server(
+        uvicorn.Config(
+            app,
+            host=HOST,
+            port=config.port,
+            log_level=log_level,
+            # A request stuck on a slow or failing drive mustn't keep a stopped server up.
+            timeout_graceful_shutdown=STOP_WITHIN,
+        )
+    )
     return server

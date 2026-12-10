@@ -14,6 +14,9 @@ from reader.config import Config
 from tests.library import SampleLibrary
 
 
+LOCAL = "http://127.0.0.1"  # the reader answers only to its local names
+
+
 @pytest.fixture
 def library(tmp_path: Path) -> SampleLibrary:
     return SampleLibrary(tmp_path / "Pdf books")
@@ -62,7 +65,7 @@ def start_app(config: Config) -> Iterator[Callable[..., TestClient]]:
     clients: list[TestClient] = []
 
     def start(clock: "FakeClock | None" = None, wait_for_scan: bool = True) -> TestClient:
-        client = TestClient(create_app(config, clock=clock) if clock else create_app(config))
+        client = TestClient(create_app(config, clock=clock) if clock else create_app(config), base_url=LOCAL)
         client.__enter__()
         clients.append(client)
         if wait_for_scan:

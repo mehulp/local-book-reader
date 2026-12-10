@@ -1,5 +1,6 @@
 import { watchScans } from "./library-scans.js";
 import { savesSettled } from "./reading-position.js";
+import { libraryAvailable, reopenWhenBack, watchServer } from "./server-watch.js";
 import { createReaderTabs, fetchTabSet } from "./reader-tabs.js";
 
 const shelfSection = document.getElementById("shelf");
@@ -45,51 +46,15 @@ searchBox.addEventListener("input", () => {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(loadShelf, SEARCH_PAUSE_MS);
 });
-new Worker("/static/heartbeat-worker.js"); // keeps the server running while this page is open
+let libraryOpened = false; // once true, a Library found gone means a fresh start once it's back
+watchServer({ onLibraryLost: () => libraryOpened && reopenWhenBack() });
 // Cards become clickable only once the open tabs are known, so opening a Book can't race
 // the restore and give it a second tab. Every Shelf load waits for this.
 const restored = libraryAvailable().then(start);
 
-// Resolves once the Library can be reached. Until then, the page says its drive wasn't
-// found, and Retry asks again.
-async function libraryAvailable() {
-  const status = await fetchLibraryStatus();
-  if (!status || status.available) return; // can't tell: carry on, and the Shelf says what's wrong
-  const panel = document.getElementById("library-missing");
-  const retry = document.getElementById("library-retry");
-  const retryStatus = document.getElementById("library-retry-status");
-  document.getElementById("library-root").textContent = status.library_root;
-  shelfSection.hidden = true;
-  panel.hidden = false;
-  await new Promise((resolve) => {
-    retry.addEventListener("click", async function tryAgain() {
-      retry.disabled = true;
-      retryStatus.textContent = "";
-      const again = await fetchLibraryStatus();
-      retry.disabled = false;
-      if (again?.available) {
-        retry.removeEventListener("click", tryAgain);
-        resolve();
-      } else {
-        retryStatus.textContent = `Still not found (${new Date().toLocaleTimeString()}).`;
-      }
-    });
-  });
-  panel.hidden = true;
-  shelfSection.hidden = false;
-}
-
-async function fetchLibraryStatus() {
-  try {
-    const response = await fetch("/api/library");
-    return response.ok ? await response.json() : null;
-  } catch {
-    return null;
-  }
-}
-
 // The open tabs are restored from the whole Shelf, so it loads whole at first.
 async function start() {
+  libraryOpened = true;
   shelfStatus.textContent = "Loading…";
   const refresh = ++refreshes;
   const load = ++shelfLoads;

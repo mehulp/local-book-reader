@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from reader.app import create_app
-from tests.conftest import rescan, scan_finished
+from tests.conftest import LOCAL, rescan, scan_finished
 from tests.test_shelf import shelf
 
 
@@ -207,7 +207,7 @@ def test_a_cover_url_changes_once_the_cover_is_read(library, start_app, locked_w
 
 def test_shutting_down_does_not_wait_out_a_slow_read(library, config, held_fingerprints):
     held_fingerprints.paths.add(library.pdf("Fiction/Kim.pdf"))
-    client = TestClient(create_app(config))
+    client = TestClient(create_app(config), base_url=LOCAL)
     client.__enter__()
     held_fingerprints.wait_until_reached()  # held for 15 s, as by a drive waking up
 
