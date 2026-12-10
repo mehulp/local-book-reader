@@ -2,12 +2,18 @@ import { watchScans } from "./library-scans.js";
 import { savesSettled } from "./reading-position.js";
 import { createReaderTabs, fetchTabSet } from "./reader-tabs.js";
 
+const shelfSection = document.getElementById("shelf");
 const shelfStatus = document.getElementById("shelf-status");
+const categoryFilter = document.getElementById("category-filter");
+const searchBox = document.getElementById("shelf-search");
 const bookList = document.getElementById("books");
 const continueSection = document.getElementById("continue-reading");
 const continueList = document.getElementById("continue-books");
 let refreshes = 0; // Continue Reading loads so far; only the latest is shown
 let shelfLoads = 0; // Shelf loads so far; only the latest is shown
+let categoryLoads = 0; // Category list loads so far; only the latest is shown
+let searchTimer = null;
+const SEARCH_PAUSE_MS = 200; // typing settles this long before the Shelf is asked again
 
 const scans = watchScans({
   button: document.getElementById("rescan"),
@@ -18,7 +24,7 @@ const scans = watchScans({
 const readerTabs = createReaderTabs({
   tabList: document.getElementById("tabs"),
   shelfTab: document.getElementById("shelf-tab"),
-  shelfSection: document.getElementById("shelf"),
+  shelfSection,
   readerSection: document.getElementById("reader"),
   viewers: document.getElementById("viewers"),
   unreadablePanel: document.getElementById("unreadable"),
@@ -34,18 +40,25 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") readerTabs.saveAll();
 });
 window.addEventListener("pagehide", () => readerTabs.flushAll());
-start();
+categoryFilter.addEventListener("change", loadShelf);
+searchBox.addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(loadShelf, SEARCH_PAUSE_MS);
+});
+// Cards become clickable only once the open tabs are known, so opening a Book can't race
+// the restore and give it a second tab. Every Shelf load waits for this.
+const restored = start();
 
-// The cards become clickable only once the open tabs are known, so opening a Book can't
-// race the restore and give it a second tab.
+// The open tabs are restored from the whole Shelf, so it loads whole at first.
 async function start() {
   shelfStatus.textContent = "Loading…";
   const refresh = ++refreshes;
   const load = ++shelfLoads;
+  loadCategories();
   await scans.check(); // first, so a scan that changes the Shelf after this load reloads it
-  const [books, tabSet, started] = await Promise.all([fetchBooks(), fetchTabSet(), fetchContinueReading()]);
+  const [books, tabSet, started] = await Promise.all([fetchBooks({}), fetchTabSet(), fetchContinueReading()]);
   if (!books) return;
-  if (load === shelfLoads) renderShelf(books);
+  if (load === shelfLoads) renderShelf(books, {});
   if (started && refresh === refreshes) renderContinueReading(started);
   if (tabSet) {
     readerTabs.restore(tabSet.book_ids, tabSet.active, new Map(books.map((book) => [book.book_id, book])));
@@ -54,17 +67,29 @@ async function start() {
 
 // A scan found new Books, or new Covers and page counts: show the Shelf as it is now.
 // Continue Reading too, as a Book replaced in place carries its Reading Position over.
+// A new folder may be a new Category, so the list of them loads again first.
 async function reloadShelf() {
-  const load = ++shelfLoads;
   const refresh = ++refreshes;
-  const [books, started] = await Promise.all([fetchBooks(), fetchContinueReading()]);
-  if (books && load === shelfLoads) renderShelf(books);
+  const [, started] = await Promise.all([loadCategories().then(loadShelf), fetchContinueReading()]);
   if (started && refresh === refreshes) renderContinueReading(started);
 }
 
-async function fetchBooks() {
+// The Shelf as narrowed down by the Category filter and the search box right now.
+async function loadShelf() {
+  clearTimeout(searchTimer);
+  const load = ++shelfLoads;
+  const narrowing = { category: categoryFilter.value, search: searchBox.value.trim() };
+  const books = await fetchBooks(narrowing);
+  await restored;
+  if (books && load === shelfLoads) renderShelf(books, narrowing);
+}
+
+async function fetchBooks({ category, search }) {
+  const query = new URLSearchParams();
+  if (category) query.set("category", category);
+  if (search) query.set("search", search);
   try {
-    const response = await fetch("/api/books");
+    const response = await fetch(`/api/books${query.toString() ? `?${query}` : ""}`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return (await response.json()).books;
   } catch (error) {
@@ -120,10 +145,35 @@ function placeIn(entry) {
   return entry.page_count ? `Page ${page} of ${entry.page_count}` : `Page ${page}`;
 }
 
-function renderShelf(books) {
+function renderShelf(books, { category, search }) {
+  const narrowed = Boolean(category || search);
   bookList.replaceChildren(...books.map(bookCard));
+  shelfSection.classList.toggle("narrowed", narrowed);
+  if (books.length > 0) shelfStatus.textContent = "";
+  else if (narrowed) shelfStatus.textContent = "No Books match.";
   // While a first scan is still looking, an empty Shelf says nothing about the Library.
-  shelfStatus.textContent = books.length === 0 && scans.idle ? "No Books found in the Library." : "";
+  else shelfStatus.textContent = scans.idle ? "No Books found in the Library." : "";
+}
+
+// Keeps the chosen Category chosen, as long as it still has Books. The options are
+// rebuilt only when the list has changed: rebuilding closes the dropdown if it's open.
+async function loadCategories() {
+  const load = ++categoryLoads;
+  let categories;
+  try {
+    const response = await fetch("/api/categories");
+    if (!response.ok) return;
+    categories = (await response.json()).categories;
+  } catch {
+    return; // keep the list as it was
+  }
+  if (load !== categoryLoads) return; // a newer list is on its way, or here already
+  const listed = [...categoryFilter.options].slice(1).map((option) => option.value);
+  if (listed.length === categories.length && listed.every((name, i) => name === categories[i])) return;
+  const chosen = categoryFilter.value;
+  const options = categories.map((name) => new Option(name, name));
+  categoryFilter.replaceChildren(new Option("All Categories", ""), ...options);
+  categoryFilter.value = categories.includes(chosen) ? chosen : "";
 }
 
 function bookCard(book) {

@@ -18,6 +18,7 @@ from reader.config import Config
 from reader.covers import Covers
 from reader.scanner import scan
 from reader.scans import Scans
+from reader.shelf import categories, narrowed
 from reader.store import ReaderStateStore, ReaderTabs, StoredBook, StoredPosition
 from reader.titles import book_name
 
@@ -52,11 +53,17 @@ def create_app(config: Config, clock: Callable[[], datetime] = utc_now) -> FastA
     def store_of(request: Request) -> ReaderStateStore:
         return request.app.state.store
 
+    # Optionally narrowed to one Category, and to Books matching a search term.
     @app.get("/api/books")
-    def shelf(request: Request) -> dict:
-        books = [shelf_entry(book) for book in store_of(request).books_with_files()]
+    def shelf(request: Request, category: str | None = None, search: str | None = None) -> dict:
+        found = narrowed(store_of(request).books_with_files(), category, search)
+        books = [shelf_entry(book) for book in found]
         books.sort(key=lambda book: (book["title"].casefold(), book["book_id"]))
         return {"books": books}
+
+    @app.get("/api/categories")
+    def shelf_categories(request: Request) -> dict:
+        return {"categories": categories(store_of(request).books_with_files())}
 
     @app.get("/api/scan-status")
     def scan_status(request: Request) -> dict:
