@@ -7,7 +7,8 @@ more, when the app shuts down.
 
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 log = logging.getLogger(__name__)
 
@@ -64,12 +65,13 @@ class Scans:
         self._thread: threading.Thread | None = None
         self._progress: Progress | None = None
         self._shelf_version = 0
+        self._paused = False  # Book Files are being moved (reader.moves)
 
     def start(self) -> bool:
         """Start a scan, unless one is running already (or the app is shutting down).
         Returns whether this started one."""
         with self._lock:
-            if self._progress is not None or self._stop.is_set():
+            if self._progress is not None or self._paused or self._stop.is_set():
                 return False
             self._progress = Progress(self._stop, self._shelf_changed)
             self._thread = threading.Thread(target=self._run, args=(self._progress,), name="scan", daemon=True)
@@ -87,6 +89,21 @@ class Scans:
             **(progress.snapshot() if progress else idle),
             "shelf_version": shelf_version,
         }
+
+    @contextmanager
+    def paused(self) -> Iterator[bool]:
+        """While held, no scan starts. Yields False, holding nothing, if one is running
+        (or the app is shutting down): then the caller should not go ahead."""
+        with self._lock:
+            if self._progress is not None or self._stop.is_set():
+                yield False
+                return
+            self._paused = True
+        try:
+            yield True
+        finally:
+            with self._lock:
+                self._paused = False
 
     def stop(self) -> None:
         """Ask a running scan to give up, and start no more. A scan gives up between files,

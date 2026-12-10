@@ -237,3 +237,66 @@ main { flex: 1; min-height: 0; position: relative; }
 .unreadable { position: relative; z-index: 1; max-width: 32rem; margin: 15vh auto 0; padding: 0 16px; text-align: center; }
 .unreadable h2 { font-size: 18px; margin: 0 0 8px; }
 .unreadable p { color: var(--muted); margin: 0; }
+
+/* Deleting a Book (ADR 0006): a Delete button on each card, shown on hover or focus;
+   another in the top bar for the active Reader Tab; the confirmation; Moved Books. */
+.shelf-book { position: relative; }
+.delete-card {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: white;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+}
+.shelf-book:hover .delete-card, .delete-card:focus-visible { opacity: 1; }
+.delete-card:hover, .delete-card:focus-visible { color: #b3261e; border-color: #b3261e; }
+
+.delete-book {
+  margin: 0 0 6px auto;
+  font: inherit;
+  font-size: 13px;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: white;
+  color: var(--ink);
+  cursor: pointer;
+}
+.delete-book[hidden] { display: none; }
+.delete-book:hover { color: #b3261e; border-color: #b3261e; }
+
+.move-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 14px;
+}
+.move-notice[hidden] { display: none; }
+.link-button { font: inherit; border: 0; background: none; color: var(--accent); cursor: pointer; padding: 0 4px; }
+
+.move-dialog { max-width: 40rem; border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px; }
+.move-dialog::backdrop { background: rgb(0 0 0 / 0.3); }
+.move-dialog h2 { font-size: 17px; margin: 0 0 8px; }
+.move-dialog p { color: var(--muted); margin: 0 0 12px; font-size: 14px; }
+.move-list { margin: 0 0 12px; padding-left: 18px; font-size: 14px; }
+.move-list li { margin-bottom: 8px; overflow-wrap: anywhere; }
+.moved-paths { display: block; margin: 4px 0 6px; font-family: Consolas, monospace; font-size: 13px; }
+.moved-paths span { display: block; }
+.moved-when { color: var(--muted); }
+.move-error { color: #b3261e !important; }
+.move-error:empty { display: none; }
+.moved-empty[hidden] { display: none; }
+.dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; }
+.danger { border-color: #b3261e; color: #b3261e; }

@@ -14,17 +14,17 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from reader import __version__, positions, reader_tabs
+from reader import __version__, moves, positions, reader_tabs
 from reader.config import Config
 from reader.heartbeat import Heartbeat
 from reader.identity import APP_ID, APP_NAME, SHUTDOWN_HEADER
 from reader.library import CANT_OPEN, NOT_FOUND, STOPPING, Library, LibraryUnavailable
 from reader.scans import Scans
 from reader.shelf import category_counts, narrowed
-from reader.store import ReaderStateStore, ReaderTabs, StoredBook, StoredPosition
+from reader.store import MoveRecord, ReaderStateStore, ReaderTabs, StoredBook, StoredPosition
 from reader.titles import book_name
 
 WEB = Path(__file__).parent / "web"
@@ -87,6 +87,10 @@ def create_app(
     @app.exception_handler(LibraryUnavailable)
     def library_unavailable(request: Request, error: LibraryUnavailable) -> JSONResponse:
         return JSONResponse({"detail": UNAVAILABLE[error.reason], "reason": error.reason}, status_code=503)
+
+    @app.exception_handler(moves.MoveRefused)
+    def move_refused(request: Request, error: moves.MoveRefused) -> JSONResponse:
+        return JSONResponse({"detail": str(error)}, status_code=409)
 
     def library_of(request: Request) -> Library:
         return request.app.state.library
@@ -217,6 +221,31 @@ def create_app(
                 entries.append(shelf_entry(book) | {"position": positions.to_api(stored)})
         return {"books": entries}
 
+    # Deleting a Book moves its Book Files to the Library Root's Deleted folder (ADR 0006).
+    # The page asks where they would go, shows that, and confirms with the same files.
+    @app.get("/api/books/{book_id}/deletion")
+    def deletion(book_id: str, request: Request) -> dict:
+        planned = moves.plan(config, store_of(request), book_id, moves.DELETED)
+        return {"moves": [{"from": move.source, "to": move.target} for move in planned]}
+
+    @app.post("/api/books/{book_id}/delete")
+    def delete_book(book_id: str, confirmed: ConfirmedMove, request: Request) -> dict:
+        library = library_of(request)
+        record = moves.move_out(
+            config, library.store, library.scans, book_id, moves.DELETED, confirmed.sources, positions.timestamp(clock())
+        )
+        return {"move": move_entry(record)}
+
+    # Moves that can still be undone: their Book Files are where they were moved to.
+    @app.get("/api/moves")
+    def moved_books(request: Request) -> dict:
+        return {"moves": [move_entry(record) for record in moves.undoable(config, store_of(request))]}
+
+    @app.post("/api/moves/{action_id}/undo")
+    def undo_move(action_id: int, request: Request) -> dict:
+        library = library_of(request)
+        return {"move": move_entry(moves.undo(config, library.store, library.scans, action_id))}
+
     @app.get("/api/reader-tabs")
     def tab_set(request: Request) -> dict:
         return reader_tabs.to_api(store_of(request).reader_tabs())
@@ -246,6 +275,23 @@ def create_app(
 
     app.mount("/static", StaticFiles(directory=WEB), name="static")
     return app
+
+
+class ConfirmedMove(BaseModel):
+    sources: list[str] = Field(alias="from")  # the Book Files the page showed
+
+
+def move_entry(record: MoveRecord) -> dict:
+    name = book_name(record.files[0].source)
+    return {
+        "action_id": record.action_id,
+        "book_id": record.book_id,
+        "title": name.title,
+        "author": name.author,
+        "folder": record.folder,
+        "moved_at": record.moved_at,
+        "moves": [{"from": file.source, "to": file.target} for file in record.files],
+    }
 
 
 def shelf_entry(book: StoredBook) -> dict:

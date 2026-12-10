@@ -69,6 +69,22 @@ MIGRATIONS = [
         new_book_id TEXT NOT NULL REFERENCES books (book_id)
     );
     """,
+    """
+    CREATE TABLE move_actions (
+        action_id INTEGER PRIMARY KEY AUTOINCREMENT,  -- never reused: a stale Undo must find nothing
+        book_id   TEXT NOT NULL REFERENCES books (book_id),
+        folder    TEXT NOT NULL,
+        moved_at  TEXT NOT NULL
+    );
+    CREATE TABLE moved_files (
+        action_id     INTEGER NOT NULL REFERENCES move_actions (action_id) ON DELETE CASCADE,
+        from_rel_path TEXT NOT NULL,
+        to_rel_path   TEXT NOT NULL,
+        size          INTEGER NOT NULL,
+        mtime_ns      INTEGER NOT NULL
+    );
+    CREATE INDEX moved_files_by_action ON moved_files (action_id);
+    """,
 ]
 
 _ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
@@ -113,6 +129,25 @@ class StoredPosition:
     writer: str  # one page load of the reader
     sequence: int  # that writer's saves, in the order it made them
     started: bool = False  # sticky: the Book has really been read, not just glanced at
+
+
+@dataclass(frozen=True)
+class MovedFile:
+    source: str  # where the Book File was, relative to the Library Root
+    target: str  # where it went
+    size: int  # as it was when moved
+    mtime_ns: int
+
+
+@dataclass(frozen=True)
+class MoveRecord:
+    """Every Book File of one Book, moved out of the Library at once (ADR 0006)."""
+
+    action_id: int
+    book_id: str
+    folder: str
+    moved_at: str  # ISO 8601, UTC
+    files: tuple[MovedFile, ...]
 
 
 @dataclass(frozen=True)
@@ -379,6 +414,51 @@ class ReaderStateStore:
                 (book_id,),
             ).fetchall()
         return [rel_path for (rel_path,) in rows]
+
+    def record_move_out(self, book_id: str, folder: str, files: list[MovedFile], moved_at: str) -> MoveRecord:
+        """Record that these Book Files of the Book have moved out of the Library, in one
+        step with taking them off the Shelf. If that leaves the Book Missing, its Reader
+        Tab closes. Its Reading Position is kept."""
+        with self._lock, self._db:
+            action_id = self._db.execute(
+                "INSERT INTO move_actions (book_id, folder, moved_at) VALUES (?, ?, ?)", (book_id, folder, moved_at)
+            ).lastrowid
+            self._db.executemany(
+                "INSERT INTO moved_files (action_id, from_rel_path, to_rel_path, size, mtime_ns)"
+                " VALUES (?, ?, ?, ?, ?)",
+                [(action_id, f.source, f.target, f.size, f.mtime_ns) for f in files],
+            )
+            self._db.executemany("DELETE FROM book_files WHERE rel_path = ?", [(f.source,) for f in files])
+            if not self._db.execute("SELECT 1 FROM book_files WHERE book_id = ? LIMIT 1", (book_id,)).fetchone():
+                self._db.execute("DELETE FROM reader_tabs WHERE book_id = ?", (book_id,))
+                self._db.execute(
+                    "UPDATE reader_tab_set SET active_book_id = NULL WHERE active_book_id = ?", (book_id,)
+                )
+        return MoveRecord(action_id, book_id, folder, moved_at, tuple(files))
+
+    def record_move_back(self, action_id: int, files: list[BookFileRecord]) -> None:
+        """The move is undone: its Book Files are back on the Shelf, and it is forgotten."""
+        with self._lock, self._db:
+            self._db.executemany(
+                "INSERT OR REPLACE INTO book_files (rel_path, book_id, size, mtime_ns, category)"
+                " VALUES (?, ?, ?, ?, ?)",
+                [(f.rel_path, f.book_id, f.size, f.mtime_ns, f.category) for f in files],
+            )
+            self._db.execute("DELETE FROM move_actions WHERE action_id = ?", (action_id,))
+
+    def move_records(self) -> list[MoveRecord]:
+        """Every recorded move not undone, newest first."""
+        with self._lock:
+            actions = self._db.execute(
+                "SELECT action_id, book_id, folder, moved_at FROM move_actions ORDER BY action_id DESC"
+            ).fetchall()
+            files = self._db.execute(
+                "SELECT action_id, from_rel_path, to_rel_path, size, mtime_ns FROM moved_files ORDER BY rowid"
+            ).fetchall()
+        by_action: dict[int, list[MovedFile]] = {}
+        for action_id, *file in files:
+            by_action.setdefault(action_id, []).append(MovedFile(*file))
+        return [MoveRecord(*action, tuple(by_action.get(action[0], []))) for action in actions]
 
     def _migrate(self) -> None:
         with self._lock:

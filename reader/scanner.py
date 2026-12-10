@@ -1,7 +1,8 @@
 """The Library scanner: reconciles the Reader State with the PDFs under the Library Root.
 
-Finds every `.pdf` (in any case) recursively, skipping Excluded Folders and every
-dot-folder (which covers `.reader_state`). The Category is the first path segment, or
+Finds every `.pdf` (in any case) recursively, skipping Excluded Folders, the folders
+Book Files are moved out to (ADR 0006) and every dot-folder (which covers
+`.reader_state`). The Category is the first path segment, or
 Uncategorized for a file directly in the Library Root.
 
 A file replaced in place, with new content at the same relative path, hands its
@@ -30,7 +31,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
-from reader.config import Config
+from reader.config import MOVED_OUT_FOLDERS, Config
 from reader.covers import Covers
 from reader.fingerprint import book_id
 from reader.inspection import UnreadablePdf, inspect_pdf
@@ -48,7 +49,7 @@ log = logging.getLogger(__name__)
 
 
 def scan(config: Config, store: ReaderStateStore, covers: Covers, progress: Progress) -> None:
-    excluded = {_normalise(folder) for folder in config.excluded_folders}
+    excluded = {_normalise(folder) for folder in (*config.excluded_folders, *MOVED_OUT_FOLDERS)}
     before = store.book_files()
     known_at = {path_key(rel_path): record for rel_path, record in before.items()}
 

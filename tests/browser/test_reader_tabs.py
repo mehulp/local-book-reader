@@ -260,7 +260,7 @@ def test_the_shelf_waits_for_the_open_tabs_so_a_book_never_gets_two(page: Page, 
 
     page.reload()
     page.wait_for_timeout(500)
-    expect(page.locator("#books").get_by_role("button")).to_have_count(0)  # not clickable yet
+    expect(page.locator("#books .book")).to_have_count(0)  # not clickable yet
     assert len(held) == 1
     held[0].continue_()
     open_book(page, "Kim")

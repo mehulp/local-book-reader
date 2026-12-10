@@ -38,7 +38,7 @@ def test_a_card_says_where_and_resumes_the_book_exactly_there(page: Page, librar
 def test_the_row_is_hidden_until_a_book_is_started(page: Page, library, serve):
     library.pdf("Fiction/Kim.pdf", pages=20, text="Kim")
     page.goto(serve())
-    expect(page.locator("#books").get_by_role("button")).to_have_count(1)
+    expect(page.locator("#books .book")).to_have_count(1)
     expect(continue_reading(page)).to_be_hidden()
 
     open_book(page, "Kim")
@@ -47,7 +47,7 @@ def test_the_row_is_hidden_until_a_book_is_started(page: Page, library, serve):
     expect(continue_reading(page)).to_be_hidden()
 
     page.reload()
-    expect(page.locator("#books").get_by_role("button")).to_have_count(1)
+    expect(page.locator("#books .book")).to_have_count(1)
     expect(continue_reading(page)).to_be_hidden()
 
 
