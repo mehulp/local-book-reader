@@ -6,6 +6,7 @@ Worked out only when a set of Books sharing a Title and Author is compared, neve
 a Scan. A Book ID is derived from content, so a Book's facts never change once known.
 """
 
+import math
 import statistics
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,7 +16,8 @@ import pymupdf
 from reader.inspection import UnreadablePdf
 
 SAMPLE_PAGES = 40  # pages looked at for pictures; text is counted on every page
-COVERING = 0.5  # an image over at least this share of a page makes it a scanned page
+COVERING = 0.5  # pictures over at least this share of a page make it a scanned page
+SHARE_OF_PAGE = 0.1  # a picture smaller than this share of its page is not part of a scan
 
 
 @dataclass(frozen=True)
@@ -29,7 +31,8 @@ class BookFacts:
 
 
 def book_facts(path: Path) -> BookFacts:
-    """Raises UnreadablePdf if the PDF can't be read, OSError if the file can't be."""
+    """Raises UnreadablePdf if the PDF can't be read, OSError if the file can't be. A
+    damaged page counts as having no text and no pictures, rather than spoil the rest."""
     size = path.stat().st_size
     try:
         document = pymupdf.open(path)
@@ -38,26 +41,56 @@ def book_facts(path: Path) -> BookFacts:
     with document:
         if document.needs_pass or document.page_count == 0:
             raise UnreadablePdf("needs a password, or has no pages")
-        text_chars = sum(len("".join(page.get_text().split())) for page in document)
-        step = max(1, document.page_count // SAMPLE_PAGES)
-        sampled = range(0, document.page_count, step)
-        dpis = [dpi for index in sampled if (dpi := _scan_dpi(document[index])) is not None]
+        count = document.page_count
+        text_chars = sum(_text_chars(document, index) for index in range(count))
+        sampled = _spread(count, SAMPLE_PAGES)
+        dpis = [dpi for index in sampled if (dpi := _scan_dpi(document, index)) is not None]
         scan = len(dpis) * 2 > len(sampled)
+        try:
+            bookmarks = len(document.get_toc(simple=True))
+        except Exception:  # a damaged outline
+            bookmarks = 0
         return BookFacts(
             size=size,
-            page_count=document.page_count,
+            page_count=count,
             kind="scan" if scan else "text",
             scan_dpi=round(statistics.median(dpis)) if scan else None,
             text_chars=text_chars,
-            bookmarks=len(document.get_toc(simple=True)),
+            bookmarks=bookmarks,
         )
 
 
-def _scan_dpi(page: "pymupdf.Page") -> float | None:
-    """The resolution of a picture covering most of the page, if there is one."""
-    area = page.rect.width * page.rect.height
-    for image in page.get_image_info():
-        box = pymupdf.Rect(image["bbox"])
-        if area > 0 and box.width > 0 and box.width * box.height >= COVERING * area:
-            return image["width"] / (box.width / 72)
-    return None
+def _spread(count: int, most: int) -> list[int]:
+    """At most `most` page indexes, spread evenly from the first page to the last."""
+    taken = min(most, count)
+    return sorted({index * (count - 1) // max(1, taken - 1) for index in range(taken)})
+
+
+def _text_chars(document: "pymupdf.Document", index: int) -> int:
+    try:
+        return len("".join(document[index].get_text().split()))
+    except Exception:  # a damaged page
+        return 0
+
+
+def _scan_dpi(document: "pymupdf.Document", index: int) -> float | None:
+    """If pictures cover most of the page, as a scanner's do, the resolution of the
+    sharpest of them; otherwise None. A scan may be stored in bands or tiles, in layers
+    of different resolution (MRC), or on its side, so every picture that covers a fair
+    share of the page counts, and each is measured along its own width as shown."""
+    try:
+        page = document[index]
+        area = page.rect.width * page.rect.height
+        covered, sharpest = 0.0, None
+        for image in page.get_image_info():
+            box = pymupdf.Rect(image["bbox"]) & page.rect
+            if area <= 0 or box.is_empty or box.width * box.height < SHARE_OF_PAGE * area:
+                continue  # a logo or an ornament, not the page itself
+            covered += box.width * box.height
+            shown = math.hypot(image["transform"][0], image["transform"][1])  # points its width spans
+            if shown > 0:
+                dpi = image["width"] / (shown / 72)
+                sharpest = dpi if sharpest is None else max(sharpest, dpi)
+        return sharpest if area > 0 and covered >= COVERING * area else None
+    except Exception:  # a damaged page
+        return None

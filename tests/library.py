@@ -60,23 +60,37 @@ class SampleLibrary:
         return self._settled(path)
 
     def scanned_pdf(
-        self, rel_path: str, pages: int = 1, dpi: int = 150, ocr_text: str | None = None, bookmarks: int = 0
+        self,
+        rel_path: str,
+        pages: int = 1,
+        dpi: int = 150,
+        ocr_text: str | None = None,
+        bookmarks: int = 0,
+        strips: int = 1,
+        background_dpi: int | None = None,
+        rotated: bool = False,
     ) -> Path:
-        """A PDF whose A4 pages are pictures, as from a scanner: each page one greyscale
+        """A PDF whose A4 pages are pictures, as from a scanner: each page greyscale
         image at `dpi`, covering it, different for each rel_path. With `ocr_text`, each
-        page also carries it as invisible text, as OCR software adds."""
+        page also carries it as invisible text, as OCR software adds. `strips` cuts each
+        page's picture into that many bands, as some scanners store them. With
+        `background_dpi`, a second, coarser picture lies under it, as in a layered (MRC)
+        scan. `rotated` stores each picture on its side, turned a quarter to show."""
         path = self._prepare(rel_path)
         doc = pymupdf.open()
         seed = sum(rel_path.encode())
         for number in range(1, pages + 1):
             page = doc.new_page(width=595, height=842)
-            pixmap = pymupdf.Pixmap(
-                pymupdf.csGRAY, pymupdf.IRect(0, 0, round(595 / 72 * dpi), round(842 / 72 * dpi)), False
-            )
-            pixmap.clear_with(255)
-            for offset in range(20):  # some ink, so each file's content differs
-                pixmap.set_pixel((seed + offset * 7) % pixmap.width, (number * 13 + offset) % pixmap.height, (0,))
-            page.insert_image(page.rect, pixmap=pixmap)
+            if background_dpi:
+                page.insert_image(page.rect, pixmap=_picture(595, 842, background_dpi, seed, number))
+            band = 842 / strips
+            for strip in range(strips):
+                rect = pymupdf.Rect(0, strip * band, 595, (strip + 1) * band)
+                if rotated:
+                    picture = _picture(rect.height, rect.width, dpi, seed, number)
+                    page.insert_image(rect, pixmap=picture, rotate=90)
+                else:
+                    page.insert_image(rect, pixmap=_picture(rect.width, rect.height, dpi, seed + strip, number))
             if ocr_text:
                 page.insert_text((72, 72), ocr_text, fontsize=14, render_mode=3)
         _add_bookmarks(doc, bookmarks)
@@ -134,3 +148,13 @@ class SampleLibrary:
 def _add_bookmarks(doc: "pymupdf.Document", count: int) -> None:
     if count:
         doc.set_toc([[1, f"Chapter {n}", min(n, doc.page_count)] for n in range(1, count + 1)])
+
+
+def _picture(width: float, height: float, dpi: int, seed: int, number: int) -> "pymupdf.Pixmap":
+    """A white greyscale picture of `width` x `height` points at `dpi`, with a little ink
+    that differs by `seed` and page `number`."""
+    pixmap = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, round(width / 72 * dpi), round(height / 72 * dpi)), False)
+    pixmap.clear_with(255)
+    for offset in range(20):
+        pixmap.set_pixel((seed + offset * 7) % pixmap.width, (number * 13 + offset) % pixmap.height, (0,))
+    return pixmap

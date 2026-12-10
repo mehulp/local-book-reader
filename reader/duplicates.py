@@ -5,34 +5,44 @@ Shelf whose Title and Author match, ignoring case (Books with no Author match on
 alone). Byte-identical Book Files are one Book already, so never a set.
 """
 
-import dataclasses
-
 from reader.book_facts import BookFacts
 from reader.store import ReaderStateStore, StoredBook
 from reader.titles import BookName, book_name
 
 
 def duplicate_sets(books: list[StoredBook]) -> list[tuple[BookName, list[StoredBook]]]:
-    """Every set, by Title. A set's Books are in the order of their Book Files' paths,
-    and the set is named as its first Book is."""
-    by_name: dict[tuple[str, str], list[StoredBook]] = {}
+    """Every set, by Title then Author. A Book with no Author joins each set of its Title,
+    so it may be in more than one; Books with no Author and no other Book of their Title
+    form a set of their own. A set's Books are in the order of their Book Files' paths,
+    and the set takes its Title from the first and its Author from the first that has
+    one."""
+    by_title: dict[str, list[tuple[BookName, StoredBook]]] = {}
     for book in books:
         name = book_name(book.rel_paths[0])
-        by_name.setdefault((name.title.casefold(), (name.author or "").casefold()), []).append(book)
+        by_title.setdefault(name.title.casefold(), []).append((name, book))
     found = []
-    for members in by_name.values():
-        if len(members) > 1:
-            members.sort(key=lambda book: (book.rel_paths[0].casefold(), book.rel_paths[0]))
-            found.append((book_name(members[0].rel_paths[0]), members))
+    for named in by_title.values():
+        authorless = [book for name, book in named if not name.author]
+        by_author: dict[str, list[StoredBook]] = {}
+        for name, book in named:
+            if name.author:
+                by_author.setdefault(name.author.casefold(), []).append(book)
+        for members in [group + authorless for group in by_author.values()] or [authorless]:
+            if len(members) > 1:
+                members.sort(key=lambda book: (book.rel_paths[0].casefold(), book.rel_paths[0]))
+                names = [book_name(book.rel_paths[0]) for book in members]
+                author = next((name.author for name in names if name.author), None)
+                found.append((BookName(names[0].title, author), members))
     return sorted(found, key=lambda entry: (entry[0].title.casefold(), (entry[0].author or "").casefold()))
 
 
 def set_of(books: list[StoredBook], book_id: str) -> list[StoredBook]:
-    """The set the Book is in, itself included; empty if it's in none."""
-    for _, members in duplicate_sets(books):
-        if any(book.book_id == book_id for book in members):
-            return members
-    return []
+    """Every Book in a set with this one, itself included; empty if it's in none."""
+    members: dict[str, StoredBook] = {}
+    for _, group in duplicate_sets(books):
+        if any(book.book_id == book_id for book in group):
+            members.update((book.book_id, book) for book in group)
+    return list(members.values())
 
 
 ALIKE = 1.10  # numbers within 10% of each other are alike; further apart, they differ a lot
@@ -43,8 +53,8 @@ def suggest(facts: dict[str, BookFacts | None]) -> tuple[str | None, str]:
     holds each Book's facts, None for an unreadable one.
 
     Prefer a text PDF over a scan, then a sharper scan over a blurrier one, then more
-    bookmarks. Where page counts, or the amount of text in text PDFs, differ a lot, the
-    copies may not hold the same content: then look at both rather than pick."""
+    bookmarks. Where page counts, or the amount of text in any two text PDFs, differ a
+    lot, the copies may not hold the same content: then look at both rather than pick."""
     readable = {book_id: found for book_id, found in facts.items() if found is not None}
     if not readable:
         return None, "None of them can be opened."
@@ -53,9 +63,8 @@ def suggest(facts: dict[str, BookFacts | None]) -> tuple[str | None, str]:
     pages = sorted({found.page_count for found in readable.values()})
     if _differ(pages):
         return None, f"Look at both: their page counts differ a lot ({_listed(pages)})."
-    if all(found.kind == "text" for found in readable.values()) and _differ(
-        [found.text_chars for found in readable.values()]
-    ):
+    text_chars = [found.text_chars for found in readable.values() if found.kind == "text"]
+    if len(text_chars) > 1 and _differ(text_chars):
         return None, "Look at both: one holds much more text than another, perhaps notes or an index."
 
     candidates = readable
@@ -100,18 +109,8 @@ def carry_over_target(store: ReaderStateStore, book_id: str) -> str | None:
     return None if kept is not None and kept.started else others[0].book_id
 
 
-def carry_place_over(store: ReaderStateStore, from_book_id: str, to_book_id: str, writer: str) -> None:
-    """Give the kept Book the same page, from its top, at the viewer's own zoom."""
-    place = store.position(from_book_id)
+def carry_place_over(store: ReaderStateStore, from_book_id: str, to_book_id: str, writer: str) -> bool:
+    """Give the kept Book the same page, from its top, at the viewer's own zoom, unless it
+    has been started meanwhile. Whether it was carried over."""
     kept = store.book(to_book_id)
-    if place is None or kept is None:
-        return
-    page = int(place.locator_value)
-    if kept.page_count:
-        page = min(page, kept.page_count)
-    store.save_position(
-        to_book_id,
-        dataclasses.replace(
-            place, locator_value=str(page), zoom="auto", scroll_ratio=0.0, writer=writer, sequence=0, started=True
-        ),
-    )
+    return store.carry_position_over(from_book_id, to_book_id, kept.page_count if kept else None, writer)

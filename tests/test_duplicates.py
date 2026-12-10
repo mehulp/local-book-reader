@@ -275,3 +275,59 @@ def test_no_place_is_offered_when_more_than_one_copy_would_be_left(library, star
     pair.read(pair.old, page=4)
 
     assert pair.offer(pair.old)["carry_over"] is None
+
+
+def test_a_book_without_an_author_matches_on_title_alone(library, start_app):
+    library.pdf("Fiction/Kim.pdf", pages=1)
+    library.pdf("Fiction/Kim - Rudyard Kipling.pdf", pages=2)
+    library.pdf("Fiction/Kim - Someone Else.pdf", pages=3)
+    library.pdf("Fiction/Shogun - James Clavell.pdf", pages=4)
+
+    assert sets(start_app()) == [("kim", "rudyard kipling", [1, 2]), ("kim", "someone else", [1, 3])]
+
+
+def test_text_amounts_that_differ_a_lot_say_look_at_both_even_beside_a_scan(library, start_app):
+    library.pdf("Non-fiction/Sapiens.pdf", pages=5, text="Sapiens")
+    library.pdf("Non-fiction/Sapiens (2).pdf", pages=5, text="Sapiens\nwith notes and an index", bookmarks=3)
+    library.scanned_pdf("Non-fiction/Sapiens (3).pdf", pages=5, dpi=300)
+    client = start_app()
+    ids = [book["book_id"] for book in client.get("/api/duplicates").json()["sets"][0]["books"]]
+
+    response = client.get("/api/duplicates/suggestion", params={"book_id": ids})
+
+    assert response.json()["keep"] is None
+    assert response.json()["reason"].startswith("Look at both")
+
+
+def scan_facts(client) -> tuple[str, int | None]:
+    found = facts(client, client.get("/api/books").json()["books"][0]["book_id"])
+    return found["kind"], found["scan_dpi"]
+
+
+def test_a_scan_stored_in_strips_is_a_scan(library, start_app):
+    library.scanned_pdf("Fiction/Kim.pdf", pages=2, dpi=150, strips=4)
+
+    assert scan_facts(start_app()) == ("scan", 150)
+
+
+def test_a_layered_scan_has_the_resolution_of_its_sharpest_layer(library, start_app):
+    library.scanned_pdf("Fiction/Kim.pdf", pages=2, dpi=300, background_dpi=75)
+
+    assert scan_facts(start_app()) == ("scan", 300)
+
+
+def test_a_scan_stored_on_its_side_has_its_true_resolution(library, start_app):
+    library.scanned_pdf("Fiction/Kim.pdf", pages=2, dpi=200, rotated=True)
+
+    assert scan_facts(start_app()) == ("scan", 200)
+
+
+def test_undoing_the_move_keeps_the_place_carried_over(library, start_app, clock):
+    pair = Pair(library, start_app, clock)
+    pair.read(pair.old, page=4)
+    move = pair.set_aside(pair.old, carry_over_to=pair.new).json()["move"]
+
+    assert pair.client.post(f"/api/moves/{move['action_id']}/undo").status_code == 200
+
+    assert pair.position(pair.new)["locator"]["value"] == 4
+    assert pair.position(pair.old)["locator"]["value"] == 4

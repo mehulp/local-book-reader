@@ -56,6 +56,10 @@ const moves = createMoves({
     reloadShelf();
     duplicates.refresh();
   },
+  beforeCarryOver: async (bookId) => {
+    readerTabs.close(bookId); // its last save goes first
+    await savesSettled();
+  },
 });
 const duplicates = createDuplicates({ moves, openBook: (book) => readerTabs.open(book) });
 deleteBookButton.addEventListener("click", () => activeBook && moves.askToDelete(activeBook));

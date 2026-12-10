@@ -5,8 +5,10 @@
 // undone, after a reload too.
 //
 // `onMoved(move)` runs once a Book has moved out, `onMovedBack(move)` once it's back.
+// `beforeCarryOver(bookId)` runs, and is waited for, before a Reading Position is carried
+// over to that Book: its tab must be closed, or it would save its own place over it.
 
-export function createMoves({ onMoved, onMovedBack }) {
+export function createMoves({ onMoved, onMovedBack, beforeCarryOver = async () => {} }) {
   const dialog = document.getElementById("move-dialog");
   const heading = document.getElementById("move-dialog-heading");
   const explanation = document.getElementById("move-dialog-text");
@@ -62,6 +64,7 @@ export function createMoves({ onMoved, onMovedBack }) {
     confirmButton.disabled = true;
     const body = { from: sources };
     if (kind === SET_ASIDE) body.carry_over_to = carryTo && carryOverCheck.checked ? carryTo : null;
+    if (body.carry_over_to) await beforeCarryOver(body.carry_over_to);
     const answer = await request(kind.move(book), body);
     confirmButton.disabled = false;
     if (!answer.ok) {
@@ -69,7 +72,7 @@ export function createMoves({ onMoved, onMovedBack }) {
       return;
     }
     dialog.close();
-    showNotice(answer.body.move);
+    showNotice(answer.body.move, body.carry_over_to && !answer.body.carried_over);
     onMoved(answer.body.move);
   }
 
@@ -85,9 +88,11 @@ export function createMoves({ onMoved, onMovedBack }) {
     return true;
   }
 
-  function showNotice(move) {
+  function showNotice(move, notCarried = false) {
     lastMove = move;
-    noticeText.textContent = `Moved ${move.title} to ${move.folder}.`;
+    noticeText.textContent =
+      `Moved ${move.title} to ${move.folder}.` +
+      (notCarried ? " Your place wasn't carried over: the copy you kept has been started." : "");
     notice.hidden = false;
   }
 

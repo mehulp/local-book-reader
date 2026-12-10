@@ -3,6 +3,7 @@ the UI use to look after the server's life (ADR 0003)."""
 
 import asyncio
 import dataclasses
+import threading
 import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
@@ -237,11 +238,18 @@ def create_app(
 
     # Worked out when asked for, then kept for as long as the server runs: a Book ID is
     # derived from content, so its facts never change.
+    # A large Book's facts take a while: a second request for them waits for the first.
     known_facts: dict[str, BookFacts | None] = {}  # None: unreadable
+    working_out: dict[str, threading.Lock] = {}
+    working_out_lock = threading.Lock()
 
     def facts_of(request: Request, book_id: str) -> BookFacts | None:
         if book_id not in known_facts:
-            known_facts[book_id] = read_facts(store_of(request).rel_paths_of(book_id))
+            with working_out_lock:
+                lock = working_out.setdefault(book_id, threading.Lock())
+            with lock:
+                if book_id not in known_facts:
+                    known_facts[book_id] = read_facts(store_of(request).rel_paths_of(book_id))
         return known_facts[book_id]
 
     def read_facts(rel_paths: list[str]) -> BookFacts | None:
@@ -295,9 +303,10 @@ def create_app(
         record = moves.move_out(
             config, library.store, library.scans, book_id, moves.DUPLICATES, confirmed.sources, positions.timestamp(clock())
         )
-        if confirmed.carry_over_to is not None:
-            duplicates.carry_place_over(library.store, book_id, confirmed.carry_over_to, f"carried-over-{record.action_id}")
-        return {"move": move_entry(record)}
+        carried = confirmed.carry_over_to is not None and duplicates.carry_place_over(
+            library.store, book_id, confirmed.carry_over_to, f"carried-over-{record.action_id}"
+        )
+        return {"move": move_entry(record), "carried_over": carried}
 
     # Deleting a Book moves its Book Files to the Library Root's Deleted folder (ADR 0006).
     # The page asks where they would go, shows that, and confirms with the same files.

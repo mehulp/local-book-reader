@@ -3,7 +3,7 @@ and the unwanted copy moved to the Duplicates folder (#23, ADR 0006)."""
 
 from playwright.sync_api import Page, expect
 
-from tests.browser.reader_ui import reader_tab, shelf_card
+from tests.browser.reader_ui import reader_tab, shelf_card, show_shelf
 
 
 def build(library):
@@ -93,6 +93,36 @@ def test_the_place_is_carried_over_only_when_ticked(page: Page, library, serve):
     checkbox.check()
     confirmation.get_by_role("button", name="Move to Duplicates").click()
     expect(confirmation).to_be_hidden()
+
+    carried = page.request.get(f"{base_url}{text_pdf['position_url']}").json()["position"]
+    assert carried["locator"] == {"type": "page", "value": 3}
+
+
+def test_a_carried_over_place_is_not_lost_to_the_kept_copys_open_tab(page: Page, library, serve):
+    build(library)
+    base_url = serve()
+    books = page.request.get(f"{base_url}/api/duplicates").json()["sets"][0]["books"]
+    scan, text_pdf = books  # in the order of their paths: Fiction/Scans/… first
+    position = {"format": "pdf", "locator": {"type": "page", "value": 3}, "zoom": "auto", "scroll_ratio": 0.5,
+                "writer": "test", "sequence": 1}
+    assert page.request.put(f"{base_url}{scan['position_url']}", data=position).ok
+    page.goto(base_url)
+    view = open_duplicates(page)
+    view.get_by_role("button", name="The Stranger · Albert Camus · 2 copies").click()
+    view.get_by_role("button", name="Open Fiction/The Stranger - Albert Camus.pdf").click()
+    expect(reader_tab(page, "The Stranger")).to_have_attribute("aria-selected", "true")
+    page.wait_for_timeout(500)  # the viewer is up, and saves its place on page 1
+
+    show_shelf(page)
+    view = open_duplicates(page)
+    view.get_by_role("button", name="The Stranger · Albert Camus · 2 copies").click()
+    view.get_by_role("button", name="Move Fiction/Scans/The Stranger - Albert Camus (2).pdf to Duplicates").click()
+    confirmation = page.get_by_role("dialog", name="Move The Stranger to Duplicates?")
+    confirmation.get_by_role("checkbox").check()
+    confirmation.get_by_role("button", name="Move to Duplicates").click()
+    expect(confirmation).to_be_hidden()
+
+    expect(reader_tab(page, "The Stranger")).to_have_count(0)  # closed first, so it can't save over the place
 
     carried = page.request.get(f"{base_url}{text_pdf['position_url']}").json()["position"]
     assert carried["locator"] == {"type": "page", "value": 3}
