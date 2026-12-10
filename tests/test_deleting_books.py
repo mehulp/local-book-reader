@@ -62,7 +62,7 @@ def files_under(root) -> list[str]:
     )
 
 
-def test_a_deleted_book_keeps_its_reading_position_and_leaves_continue_reading(library, start_app, clock):
+def test_a_book_moved_to_deleted_is_a_missing_book_that_keeps_its_reading_position(library, start_app, clock):
     library.pdf("Fiction/Kim.pdf", pages=5)
     library.pdf("Fiction/Shogun.pdf", pages=5)
     client = start_app(clock=clock)
