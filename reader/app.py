@@ -24,7 +24,7 @@ from reader.book_facts import BookFacts, book_facts
 from reader.inspection import UnreadablePdf
 from reader.config import Config
 from reader.heartbeat import Heartbeat
-from reader.identity import APP_ID, APP_NAME, SHUTDOWN_HEADER
+from reader.identity import APP_ID, APP_NAME, READER_HEADER
 from reader.library import CANT_OPEN, NOT_FOUND, STOPPING, Library, LibraryUnavailable
 from reader.scans import Scans
 from reader.shelf import category_counts, narrowed
@@ -133,9 +133,11 @@ def create_app(
         return Response(status_code=202)
 
     # The Library Root in use, and the one saved for the next start if it's another.
+    library_root_setting = settings.LibraryRootSetting(config_path, config.library_root) if config_path else None
+
     @app.get("/api/settings")
     def settings_now() -> dict:
-        saved = settings.saved_library_root(config_path) if config_path else config.library_root
+        saved = library_root_setting.saved() if library_root_setting else config.library_root
         return {
             "library_root": str(config.library_root),
             "saved_library_root": str(saved) if saved != config.library_root else None,
@@ -144,14 +146,14 @@ def create_app(
 
     @app.get("/api/settings/library-root/check")
     def check_library_root(path: str) -> dict:
-        choice = settings.check(settings_file(), path)
+        choice = setting().check(path)
         return {"path": str(choice.path), "problem": choice.problem, "warning": choice.warning}
 
     @app.post("/api/settings/library-root")
     def save_library_root(chosen: ChosenFolder, request: Request) -> dict:
         only_with_our_header(request, "change the settings")
         try:
-            settings.save(settings_file(), chosen.path)
+            setting().save(chosen.path)
         except settings.SettingRefused as refused:
             raise HTTPException(status_code=400, detail=str(refused))
         return settings_now()
@@ -165,10 +167,10 @@ def create_app(
         chosen = folder_picker.choose_folder()
         return {"path": str(chosen) if chosen else None}
 
-    def settings_file() -> Path:
-        if config_path is None:
+    def setting() -> settings.LibraryRootSetting:
+        if library_root_setting is None:
             raise HTTPException(status_code=503, detail="This reader doesn't know where its settings are")
-        return config_path
+        return library_root_setting
 
     # Optionally narrowed to one Category, and to Books matching a search term. The total
     # is the whole Shelf's, so the page can say "12 of 179 Books".
@@ -421,8 +423,8 @@ class ConfirmedSetAside(ConfirmedMove):
 def only_with_our_header(request: Request, action: str) -> None:
     """A page elsewhere can't send this header without the browser asking the server
     first, which it never agrees to; the reader's own page and launcher send it."""
-    if request.headers.get(SHUTDOWN_HEADER) is None:
-        raise HTTPException(status_code=403, detail=f"Send the {SHUTDOWN_HEADER} header to {action}")
+    if request.headers.get(READER_HEADER) is None:
+        raise HTTPException(status_code=403, detail=f"Send the {READER_HEADER} header to {action}")
 
 
 def move_entry(record: MoveRecord) -> dict:

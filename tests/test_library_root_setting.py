@@ -1,6 +1,7 @@
 """Choosing the Library Root from Settings (#27): a folder pasted or picked is checked and
 saved as `library_root` in config.toml, for the reader to use when it next starts."""
 
+import os
 from pathlib import Path
 
 import pytest
@@ -30,13 +31,6 @@ def written_by_hand(config_file: Path, config) -> bytes:
 
 def as_written_by_hand(root: Path) -> bytes:
     return SETTINGS_FILE.format(root=root).replace("\n", "\r\n").encode()
-
-
-@pytest.fixture
-def other_library(tmp_path: Path) -> SampleLibrary:
-    library = SampleLibrary(tmp_path / "F drive" / "Pdf books")
-    library.pdf("Fiction/Kim.pdf")
-    return library
 
 
 def settings(client) -> dict:
@@ -77,7 +71,7 @@ def test_a_pasted_folder_is_saved_and_nothing_else_in_the_file_changes(
     [
         (lambda tmp: tmp / "G drive" / "Pdf books", "There's no folder at"),
         (lambda tmp: SampleLibrary(tmp / "F drive").pdf("Kim.pdf"), "is a file, not a folder"),
-        (lambda tmp: Path("Pdf books"), "Give the whole path"),
+        (lambda tmp: Path("Pdf books"), "whole path"),
         (lambda tmp: "  ", "Choose a folder"),
     ],
 )
@@ -93,12 +87,25 @@ def test_what_isnt_a_folder_is_refused_and_nothing_is_saved(start_app, config_fi
     assert config_file.read_bytes() == written_by_hand
 
 
-def test_the_library_root_already_saved_isnt_saved_again(start_app, config, config_file, written_by_hand):
+def test_the_library_root_in_use_isnt_saved_again(start_app, config, config_file, written_by_hand):
     client = start_app()
 
-    assert "already the Library Root" in check(client, str(config.library_root))["problem"]
+    assert "already the Library Root in use" in check(client, str(config.library_root))["problem"]
     assert save(client, str(config.library_root)).status_code == 400
     assert config_file.read_bytes() == written_by_hand
+
+
+def test_a_folder_already_saved_for_the_next_start_isnt_saved_again(start_app, config_file, other_library):
+    client = start_app()
+    save(client, str(other_library.root))
+    saved = config_file.read_bytes()
+
+    problem = check(client, str(other_library.root))["problem"]
+    response = save(client, str(other_library.root))
+
+    assert "already saved" in problem and "Close and reopen Local Book Reader" in problem
+    assert response.status_code == 400
+    assert config_file.read_bytes() == saved
 
 
 def test_a_folder_without_reader_data_gets_a_warning_but_can_still_be_saved(start_app, config_file, other_library):
@@ -113,7 +120,7 @@ def test_a_folder_without_reader_data_gets_a_warning_but_can_still_be_saved(star
 
 
 def test_a_library_the_reader_has_used_gets_no_warning(start_app, config_file, other_library, config):
-    client = start_app()  # the reader opens the Library it starts with: it has reader data now
+    client = start_app()  # the reader opens the Library it starts with: it has Reader State now
     save(client, str(other_library.root))
 
     assert check(client, str(config.library_root)) == {
@@ -155,6 +162,30 @@ def test_a_path_with_a_quote_and_a_backslash_in_it_is_saved_so_it_reads_back(sta
 
     assert save(start_app(), str(awkward)).status_code == 200
     assert load_config(config_file).library_root == awkward
+
+
+def test_the_settings_file_keeps_who_may_read_it(start_app, config_file, other_library):
+    config_file.chmod(0o640)
+
+    save(start_app(), str(other_library.root))
+
+    assert config_file.stat().st_mode & 0o777 == 0o640
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="needs file permissions that bind")
+def test_a_settings_file_that_cant_be_replaced_is_refused_with_a_message(
+    start_app, config_file, written_by_hand, other_library
+):
+    client = start_app()
+    config_file.parent.chmod(0o500)  # as when the folder or the file is locked
+    try:
+        response = save(client, str(other_library.root))
+    finally:
+        config_file.parent.chmod(0o700)
+
+    assert response.status_code == 400
+    assert "Couldn't save the Library Root" in response.json()["detail"]
+    assert config_file.read_bytes() == written_by_hand
 
 
 def test_settings_cant_be_changed_without_the_readers_header(start_app, folder_picker, other_library, config_file, written_by_hand):

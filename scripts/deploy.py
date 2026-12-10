@@ -36,7 +36,7 @@ SOURCE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SOURCE))  # reader.config and reader.identity need nothing installed
 
 from reader.config import DEFAULT_EXCLUDED_FOLDERS, DEFAULT_PORT  # noqa: E402
-from reader.identity import APP_ID, APP_NAME, SHUTDOWN_HEADER  # noqa: E402
+from reader.identity import APP_ID, APP_NAME, READER_HEADER  # noqa: E402
 
 DEFAULT_LIBRARY_ROOT = r"E:\Pdf books"
 BUILD_TOOLS = "setuptools>=75"  # as pyproject.toml's [build-system] requires
@@ -113,7 +113,7 @@ def stop_running_reader(config: Path) -> None:
     if not _is_ours(base_url):
         return
     print("Asking the running reader to stop")
-    request = urllib.request.Request(f"{base_url}/api/shutdown", method="POST", headers={SHUTDOWN_HEADER: "deploy"})
+    request = urllib.request.Request(f"{base_url}/api/shutdown", method="POST", headers={READER_HEADER: "deploy"})
     try:
         urllib.request.urlopen(request, timeout=5).close()
     except OSError as error:

@@ -23,6 +23,14 @@ def library(tmp_path: Path) -> SampleLibrary:
 
 
 @pytest.fixture
+def other_library(tmp_path: Path) -> SampleLibrary:
+    """A second Library, on another drive, that the reader hasn't opened."""
+    library = SampleLibrary(tmp_path / "F drive" / "Pdf books")
+    library.pdf("Fiction/Kim.pdf")
+    return library
+
+
+@pytest.fixture
 def config(library: SampleLibrary) -> Config:
     return Config(library_root=library.root)
 

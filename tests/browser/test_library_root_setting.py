@@ -12,13 +12,6 @@ from tests.browser.reader_ui import shelf_card
 from tests.library import SampleLibrary
 
 
-@pytest.fixture
-def other_library(tmp_path: Path) -> SampleLibrary:
-    library = SampleLibrary(tmp_path / "F drive" / "Pdf books")
-    library.pdf("Fiction/Kim.pdf")
-    return library
-
-
 def settings(page: Page):
     return page.get_by_role("dialog", name="Settings")
 
@@ -30,7 +23,7 @@ def open_settings(page: Page):
 
 
 def folder_box(page: Page):
-    return settings(page).get_by_role("textbox", name="Library folder")
+    return settings(page).get_by_role("textbox", name="New Library Root")
 
 
 def save_button(page: Page):
@@ -46,7 +39,7 @@ def test_settings_show_the_library_root_and_save_a_pasted_folder_for_the_next_st
     open_settings(page)
     expect(settings(page)).to_contain_text(f"In use: {config.library_root}")
     folder_box(page).fill(f'"{other_library.root}"')  # as Explorer's "Copy as path" gives it
-    expect(settings(page).get_by_role("status")).to_contain_text("Reading Positions")  # it has no reader data
+    expect(settings(page).get_by_role("status")).to_contain_text("Reading Positions")  # it has no Reader State
     save_button(page).click()
 
     expect(settings(page)).to_contain_text(

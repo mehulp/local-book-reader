@@ -37,12 +37,12 @@ export function createSettings() {
     save.disabled = true;
     const answer = await send("/api/settings/library-root", { path: box.value });
     if (!answer.ok) {
-      problem.textContent = answer.detail ?? "Couldn't save the Library folder.";
+      problem.textContent = answer.detail ?? "Couldn't save the Library Root.";
       return;
     }
     show(answer);
     box.value = "";
-    warning.textContent = "";
+    clearMessages();
   });
 
   function show({ library_root, saved_library_root, can_browse }) {
@@ -54,11 +54,16 @@ export function createSettings() {
     browse.hidden = !can_browse;
   }
 
-  async function check() {
-    const mine = ++checks;
-    save.disabled = true;
+  // Before a check, or with nothing to check: nothing to say, and nothing to save.
+  function clearMessages() {
     problem.textContent = "";
     warning.textContent = "";
+    save.disabled = true;
+  }
+
+  async function check() {
+    const mine = ++checks;
+    clearMessages();
     if (!box.value.trim()) return;
     const checked = await fetchJson(`/api/settings/library-root/check?path=${encodeURIComponent(box.value)}`);
     if (mine !== checks) return;
@@ -74,9 +79,7 @@ export function createSettings() {
   async function open() {
     ++checks;
     box.value = "";
-    problem.textContent = "";
-    warning.textContent = "";
-    save.disabled = true;
+    clearMessages();
     if (!dialog.open) dialog.showModal();
     const now = await fetchJson("/api/settings");
     if (now) show(now);

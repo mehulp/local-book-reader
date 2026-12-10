@@ -4,6 +4,7 @@ the Library Root it started with; the saved one is used from the next start."""
 
 import os
 import re
+import stat
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,73 +37,85 @@ class Choice:
     warning: str | None  # what to know before saving it
 
 
-def chosen_folder(text: str) -> Path:
+def chosen_folder(text: str) -> Path | None:
     """The folder in a pasted path, without the spaces and quotes around it (Explorer's
-    "Copy as path" adds quotes)."""
+    "Copy as path" adds quotes); None if there's no path there."""
     text = text.strip()
     if len(text) >= 2 and text[0] == text[-1] == '"':
         text = text[1:-1].strip()
-    return Path(text)
+    return Path(text) if text else None
 
 
-def saved_library_root(config_path: Path) -> Path:
-    return load_config(config_path).library_root
+@dataclass(frozen=True)
+class LibraryRootSetting:
+    """`library_root` in the settings file the reader started from, whose Library Root
+    is `in_use` until the reader is next started."""
 
+    config_path: Path
+    in_use: Path
 
-def check(config_path: Path, text: str) -> Choice:
-    path = chosen_folder(text)
-    problem = "Choose a folder." if not text.strip(' \t\r\n"') else _problem(config_path, path)
-    return Choice(path, problem, _warning(path))
+    def saved(self) -> Path:
+        """The Library Root the next start will open."""
+        return load_config(self.config_path).library_root
 
+    def check(self, text: str) -> Choice:
+        path = chosen_folder(text)
+        if path is None:
+            return Choice(Path(), "Choose a folder.", None)
+        return Choice(path, self._problem(path), _warning(path))
 
-def _problem(config_path: Path, path: Path) -> str | None:
-    if not path.is_absolute():
-        return "Give the whole path to the folder, starting with its drive letter."
-    if not path.exists():
-        return f"There's no folder at {path}."
-    if not path.is_dir():
-        return f"{path} is a file, not a folder."
-    if path == saved_library_root(config_path):
-        return f"{path} is already the Library Root."
-    return None
+    def save(self, text: str) -> Path:
+        """Save the folder in `text` as `library_root`, and return it. Raises
+        SettingRefused if it can't be (the file is then as it was)."""
+        choice = self.check(text)
+        if choice.problem:
+            raise SettingRefused(choice.problem)
+        couldnt = f"Couldn't save the Library Root in {self.config_path}, so it's unchanged"
+        try:
+            before = self.config_path.read_bytes()
+            _write(self.config_path, self._with_library_root(before.decode("utf-8"), choice.path).encode("utf-8"))
+            if not self._reads_back(choice.path):
+                _write(self.config_path, before)
+                raise SettingRefused(f"{couldnt}.")
+        except OSError as error:  # locked, say, or read-only
+            raise SettingRefused(f"{couldnt}: {error.strerror or error}.") from error
+        return choice.path
+
+    def _problem(self, path: Path) -> str | None:
+        if not path.is_absolute():
+            return "Give the folder's whole path, as Explorer's address bar shows it."
+        if not path.exists():
+            return f"There's no folder at {path}."
+        if not path.is_dir():
+            return f"{path} is a file, not a folder."
+        saved = self.saved()
+        if path == saved == self.in_use:
+            return f"{path} is already the Library Root in use."
+        if path == saved:
+            return f"{path} is already saved. Close and reopen Local Book Reader to open the Library there."
+        return None  # (choosing the one in use again takes back a change waiting for a relaunch)
+
+    def _reads_back(self, root: Path) -> bool:
+        try:
+            return self.saved() == root
+        except Exception:  # no longer valid TOML, say
+            return False
+
+    def _with_library_root(self, text: str, root: Path) -> str:
+        table = FIRST_TABLE.search(text)
+        line = LIBRARY_ROOT_LINE.search(text, 0, table.start() if table else len(text))
+        if line is None:
+            raise SettingRefused(f"Couldn't find library_root in {self.config_path} to change it.")
+        return text[: line.start(2)] + toml_string(str(root)) + text[line.end(2) :]
 
 
 def _warning(path: Path) -> str | None:
     if path.is_dir() and not (path / READER_STATE_FOLDER).is_dir():
         return (
-            "This folder has no reader data yet. Reading Positions are kept with each Library, "
-            "so the reader will start with none here."
+            "This folder has no Reader State yet. Reading Positions are kept in each Library Root's "
+            "Reader State, so the reader will start with none here."
         )
     return None
-
-
-def save(config_path: Path, text: str) -> Path:
-    """Save the folder in `text` as `library_root`, and return it. Raises SettingRefused
-    if it can't be (the file is then as it was)."""
-    choice = check(config_path, text)
-    if choice.problem:
-        raise SettingRefused(choice.problem)
-    before = config_path.read_bytes()
-    _write(config_path, _with_library_root(config_path, before.decode("utf-8"), choice.path).encode("utf-8"))
-    if not _reads_back(config_path, choice.path):
-        _write(config_path, before)
-        raise SettingRefused(f"Couldn't save the Library Root in {config_path}, so it's unchanged.")
-    return choice.path
-
-
-def _reads_back(config_path: Path, root: Path) -> bool:
-    try:
-        return saved_library_root(config_path) == root
-    except Exception:  # no longer valid TOML, say
-        return False
-
-
-def _with_library_root(config_path: Path, text: str, root: Path) -> str:
-    table = FIRST_TABLE.search(text)
-    line = LIBRARY_ROOT_LINE.search(text, 0, table.start() if table else len(text))
-    if line is None:
-        raise SettingRefused(f"Couldn't find library_root in {config_path} to change it.")
-    return text[: line.start(2)] + toml_string(str(root)) + text[line.end(2) :]
 
 
 def toml_string(text: str) -> str:
@@ -118,9 +131,12 @@ def toml_string(text: str) -> str:
 
 
 def _write(path: Path, content: bytes) -> None:
-    """Replace the file's content all at once: it's never seen half-written."""
+    """Replace the file's content all at once: it's never seen half-written. It keeps
+    who may read it (a temporary file starts readable by its owner only)."""
+    mode = stat.S_IMODE(path.stat().st_mode)
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
+        os.chmod(temporary, mode)
         with os.fdopen(handle, "wb") as file:
             file.write(content)
             file.flush()
