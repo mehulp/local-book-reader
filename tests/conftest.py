@@ -42,6 +42,19 @@ def clock() -> FakeClock:
     return FakeClock()
 
 
+class FakeTimer:
+    """The heartbeat's clock in tests: seconds that pass only when the test says so."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
 @pytest.fixture
 def start_app(config: Config) -> Iterator[Callable[..., TestClient]]:
     """Start the app in process against the sample Library. Build the Library first:

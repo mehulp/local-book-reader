@@ -32,6 +32,13 @@
       <p id="shelf-status" role="status"></p>
       <ul id="books" class="books"></ul>
     </section>
+    <section id="library-missing" class="library-missing" role="alert" hidden>
+      <h2>Library drive not found</h2>
+      <p>The reader is looking for your Library at <span id="library-root" class="library-root"></span>.
+        Plug its drive in, then press Retry.</p>
+      <button type="button" id="library-retry" class="retry">Retry</button>
+      <p id="library-retry-status" class="retry-status"></p>
+    </section>
     <section id="reader" aria-label="Reader" hidden>
       <div id="viewers"></div>
       <div id="unreadable" class="unreadable" role="alert" hidden>

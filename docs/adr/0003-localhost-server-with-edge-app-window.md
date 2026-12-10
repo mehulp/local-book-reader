@@ -5,7 +5,7 @@ The backend is FastAPI on native Windows Python, on a **fixed** localhost port. 
 The dedicated profile is the important part. Without it, `msedge --app` hands the window to any Edge process already running and exits at once, so the launcher can't tell when the window closes. The profile lives on C:, not on the library drive, to keep browser cache out of the backed-up Library.
 
 Lifecycle:
-- **Single instance**: the launcher probes `/health` on the fixed port. If it's our server, the launcher only brings the existing window forward. If it's something else, the launcher fails with a clear message instead of picking a random port.
+- **Single instance**: the launcher probes `/api/health` on the fixed port, which names the app and its version. If it's our server, the launcher only brings the existing window forward. If it's something else, the launcher fails with a clear message instead of picking a random port.
 - **Shutdown**: the launcher waits on the Edge process. The server also exits after about 60 s with no heartbeat from the UI, to cover crashes and killed processes.
 
 ## Considered Options
