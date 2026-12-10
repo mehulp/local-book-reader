@@ -112,6 +112,36 @@ def test_search_looks_at_every_copy_of_a_book(library, start_app):
     assert titles(start_app(), search="kipling") == ["Kim"]
 
 
+def test_search_finds_an_author_named_only_by_another_copy(library, start_app):
+    library.pdf("Fiction/Kim.pdf")
+    library.copy("Fiction/Kim.pdf", "Self-help/Kim - Rudyard Kipling.pdf")  # listed after Fiction's
+
+    assert titles(start_app(), search="rudyard") == ["Kim"]
+
+
+def test_searching_uncategorized_finds_books_in_the_library_root(library, start_app):
+    library.pdf("Fiction/Kim.pdf")
+    library.pdf("Loose Book.pdf")
+
+    assert titles(start_app(), search="uncategorized") == ["Loose Book"]
+
+
+def test_search_matches_within_one_folder_name_not_across_them(library_of_mixed_books, start_app):
+    client = start_app()
+
+    assert titles(client, search="n/Game") == []
+    assert titles(client, search="/") == []
+
+
+def test_categories_differing_only_in_case_are_one_category(library, start_app):
+    library.pdf("fiction/Kim.pdf")
+    library.pdf("Fiction/Shogun.pdf")
+    client = start_app()
+
+    assert categories(client) == ["Fiction"]
+    assert titles(client, category="Fiction") == ["Kim", "Shogun"]
+
+
 def test_search_does_not_look_at_the_rest_of_the_file_name(library, start_app):
     library.pdf("Fiction/Kim - Rudyard Kipling_351pages (2).pdf")
 

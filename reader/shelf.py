@@ -1,9 +1,10 @@
 """Narrowing the Shelf down: its Categories, the Category filter and the search.
 
 A Book is in every Category one of its Book Files is in. Search is a case-insensitive
-substring match over the Title, the Author and the folders of each Book File (Category
-included), never the rest of the file name. Case is ignored by casefolding, as a person
-typing would expect, not as Windows compares paths.
+substring match over what each of the Book's Book Files says about it: its Title, its
+Author, its Category, and each of its folder names on its own, never the rest of the
+file name. Case is ignored by casefolding, as a person typing would expect, not as
+Windows compares paths; Categories differing only in case are one Category.
 """
 
 from pathlib import PurePosixPath
@@ -14,9 +15,16 @@ from reader.titles import book_name
 
 
 def categories(books: list[StoredBook]) -> list[str]:
-    """Every Category that has a Book on the Shelf, by name, with Uncategorized last."""
-    names = {category for book in books for category in book.categories}
-    return sorted(names, key=lambda name: (name == UNCATEGORIZED, name.casefold(), name))
+    """Every Category that has a Book on the Shelf, by name, with Uncategorized last.
+    Of names differing only in case, one stands for them all."""
+    names = sorted(
+        {category for book in books for category in book.categories},
+        key=lambda name: (name == UNCATEGORIZED, name.casefold(), name),
+    )
+    distinct: dict[str, str] = {}
+    for name in names:
+        distinct.setdefault(name.casefold(), name)
+    return list(distinct.values())
 
 
 def narrowed(books: list[StoredBook], category: str | None, search: str | None) -> list[StoredBook]:
@@ -31,7 +39,12 @@ def narrowed(books: list[StoredBook], category: str | None, search: str | None) 
     return books
 
 
-def _searchable(book: StoredBook) -> list[str]:
-    name = book_name(book.rel_paths[0])  # what the Shelf shows for it
-    folders = [str(PurePosixPath(rel_path).parent) for rel_path in book.rel_paths]
-    return [name.title, name.author or "", *(folder for folder in folders if folder != ".")]
+def _searchable(book: StoredBook) -> set[str]:
+    texts = set(book.categories)  # Uncategorized has no folder, but its cards name it
+    for rel_path in book.rel_paths:
+        name = book_name(rel_path)
+        texts.add(name.title)
+        if name.author:
+            texts.add(name.author)
+        texts.update(PurePosixPath(rel_path).parent.parts)
+    return texts

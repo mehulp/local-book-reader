@@ -2,7 +2,7 @@
 
 from playwright.sync_api import Page, expect
 
-from tests.browser.reader_ui import shelf_card
+from tests.browser.reader_ui import shelf_card, show_shelf
 
 
 def shelf_titles(page: Page):
@@ -113,3 +113,71 @@ def test_a_rescan_keeps_the_shelf_narrowed(page: Page, library, serve):
     expect(category_filter(page).locator("option")).to_have_text(
         ["All Categories", "Fiction", "Non-fiction", "Poetry", "Uncategorized"]
     )
+
+
+def test_a_book_found_while_the_tabs_are_still_restoring_does_not_get_a_second_tab(page: Page, library, serve):
+    build(library)
+    base_url = serve()
+    books = {book["title"]: book["book_id"] for book in page.request.get(f"{base_url}/api/books").json()["books"]}
+    tab_set = {"book_ids": [books["Kim"], books["Sapiens"]], "active": books["Kim"], "writer": "test", "sequence": 1}
+    assert page.request.put(f"{base_url}/api/reader-tabs", data=tab_set).ok
+    held = []
+
+    def hold_the_tab_set(route):
+        if route.request.method == "GET" and not held:
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route("**/api/reader-tabs", hold_the_tab_set)
+    page.goto(base_url)
+    search_box(page).fill("kim")
+    page.wait_for_timeout(500)  # well past the pause after typing
+
+    expect(shelf_card(page, "Kim")).to_have_count(0)  # not clickable before the tabs are known
+    held[0].continue_()
+    tabs = page.get_by_role("tablist", name="Reader Tabs").get_by_role("tab")
+    expect(tabs).to_have_text(["Shelf", "Kim", "Sapiens"])
+    show_shelf(page)
+    shelf_card(page, "Kim").click()
+    expect(tabs).to_have_text(["Shelf", "Kim", "Sapiens"])
+
+
+def test_an_older_list_of_categories_arriving_late_is_ignored(page: Page, library, serve):
+    build(library)
+    base_url = serve()
+    library.pdf("Poetry/Gitanjali.pdf")
+    stale = []
+
+    def answer_the_first_late(route):
+        if not stale:
+            stale.append((route, route.fetch()))  # as it was before the Rescan
+        else:
+            route.continue_()
+
+    page.route("**/api/categories", answer_the_first_late)
+    page.goto(base_url)
+    expect(shelf_titles(page)).to_have_count(5)
+    page.get_by_role("button", name="Rescan", exact=True).click()
+    expect(category_filter(page).locator("option")).to_contain_text(["Poetry"])
+    category_filter(page).select_option("Poetry")
+
+    route, response = stale[0]
+    route.fulfill(response=response)
+    page.wait_for_timeout(300)
+
+    expect(category_filter(page)).to_have_value("Poetry")
+    expect(shelf_titles(page)).to_have_text(["Gitanjali"])
+
+
+def test_the_category_list_is_left_alone_when_a_scan_does_not_change_it(page: Page, library, serve):
+    build(library)
+    page.goto(serve())
+    expect(category_filter(page).locator("option")).to_have_count(4)
+    category_filter(page).evaluate("select => { select.options[1].dataset.marked = 'yes'; }")
+    library.pdf("Fiction/Shogun.pdf")
+
+    page.get_by_role("button", name="Rescan", exact=True).click()
+    expect(shelf_card(page, "Shogun")).to_be_visible()
+
+    expect(category_filter(page).locator("option[data-marked]")).to_have_count(1)  # the same options, not rebuilt

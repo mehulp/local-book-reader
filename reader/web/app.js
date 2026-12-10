@@ -11,6 +11,7 @@ const continueSection = document.getElementById("continue-reading");
 const continueList = document.getElementById("continue-books");
 let refreshes = 0; // Continue Reading loads so far; only the latest is shown
 let shelfLoads = 0; // Shelf loads so far; only the latest is shown
+let categoryLoads = 0; // Category list loads so far; only the latest is shown
 let searchTimer = null;
 const SEARCH_PAUSE_MS = 200; // typing settles this long before the Shelf is asked again
 
@@ -44,22 +45,18 @@ searchBox.addEventListener("input", () => {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(loadShelf, SEARCH_PAUSE_MS);
 });
-start();
+// Cards become clickable only once the open tabs are known, so opening a Book can't race
+// the restore and give it a second tab. Every Shelf load waits for this.
+const restored = start();
 
-// The cards become clickable only once the open tabs are known, so opening a Book can't
-// race the restore and give it a second tab.
 // The open tabs are restored from the whole Shelf, so it loads whole at first.
 async function start() {
   shelfStatus.textContent = "Loading…";
   const refresh = ++refreshes;
   const load = ++shelfLoads;
+  loadCategories();
   await scans.check(); // first, so a scan that changes the Shelf after this load reloads it
-  const [books, tabSet, started] = await Promise.all([
-    fetchBooks({}),
-    fetchTabSet(),
-    fetchContinueReading(),
-    loadCategories(),
-  ]);
+  const [books, tabSet, started] = await Promise.all([fetchBooks({}), fetchTabSet(), fetchContinueReading()]);
   if (!books) return;
   if (load === shelfLoads) renderShelf(books, {});
   if (started && refresh === refreshes) renderContinueReading(started);
@@ -83,6 +80,7 @@ async function loadShelf() {
   const load = ++shelfLoads;
   const narrowing = { category: categoryFilter.value, search: searchBox.value.trim() };
   const books = await fetchBooks(narrowing);
+  await restored;
   if (books && load === shelfLoads) renderShelf(books, narrowing);
 }
 
@@ -157,8 +155,10 @@ function renderShelf(books, { category, search }) {
   else shelfStatus.textContent = scans.idle ? "No Books found in the Library." : "";
 }
 
-// Keeps the chosen Category chosen, as long as it still has Books.
+// Keeps the chosen Category chosen, as long as it still has Books. The options are
+// rebuilt only when the list has changed: rebuilding closes the dropdown if it's open.
 async function loadCategories() {
+  const load = ++categoryLoads;
   let categories;
   try {
     const response = await fetch("/api/categories");
@@ -167,6 +167,9 @@ async function loadCategories() {
   } catch {
     return; // keep the list as it was
   }
+  if (load !== categoryLoads) return; // a newer list is on its way, or here already
+  const listed = [...categoryFilter.options].slice(1).map((option) => option.value);
+  if (listed.length === categories.length && listed.every((name, i) => name === categories[i])) return;
   const chosen = categoryFilter.value;
   const options = categories.map((name) => new Option(name, name));
   categoryFilter.replaceChildren(new Option("All Categories", ""), ...options);
