@@ -111,6 +111,7 @@ export function createReaderTabs({
     shelfSection.hidden = tab !== null;
     readerSection.hidden = tab === null;
     unreadablePanel.hidden = !tab?.book.unreadable;
+    // The window's title too: the launcher knows the window by it (reader/launcher.py).
     document.title = tab ? `${tab.book.title} · Local Book Reader` : "Local Book Reader";
 
     for (const extra of recent.filter((other) => other.iframe).slice(LIVE_VIEWERS)) discard(extra);
