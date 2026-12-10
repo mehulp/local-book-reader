@@ -3,6 +3,7 @@ import { savesSettled } from "./reading-position.js";
 import { libraryAvailable, reopenWhenBack, watchServer } from "./server-watch.js";
 import { createReaderTabs, fetchTabSet } from "./reader-tabs.js";
 import { createMoves } from "./moves.js";
+import { createDuplicates } from "./duplicates.js";
 
 const shelfSection = document.getElementById("shelf");
 const shelfStatus = document.getElementById("shelf-status");
@@ -49,9 +50,18 @@ const moves = createMoves({
     readerTabs.close(move.book_id);
     readerTabs.showShelf();
     reloadShelf();
+    duplicates.refresh();
   },
-  onMovedBack: () => reloadShelf(),
+  onMovedBack: () => {
+    reloadShelf();
+    duplicates.refresh();
+  },
+  beforeCarryOver: async (bookId) => {
+    readerTabs.close(bookId); // its last save goes first
+    await savesSettled();
+  },
 });
+const duplicates = createDuplicates({ moves, openBook: (book) => readerTabs.open(book) });
 deleteBookButton.addEventListener("click", () => activeBook && moves.askToDelete(activeBook));
 // Closing or hiding the window must not lose the last few seconds of reading. Hiding
 // saves by fetch, so a refresh of Continue Reading on coming back can wait for it;

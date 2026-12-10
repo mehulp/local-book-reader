@@ -34,13 +34,14 @@ class SampleLibrary:
         owner_password: str | None = None,
         page_size: tuple[float, float] = (595, 842),
         page_sizes: dict[int, tuple[float, float]] | None = None,
+        bookmarks: int = 0,
     ) -> Path:
         """Write a real PDF. Each page carries `text` (default: the file's name) and its
         page number, so different rel_paths give different content. With `password`,
         the PDF can't be opened without it. With only `owner_password`, it opens freely
         but forbids printing, copying and editing. `page_size` is (width, height) in
         points; the default is A4. `page_sizes` overrides it for some pages, by page
-        number."""
+        number. `bookmarks` adds that many outline entries."""
         path = self._prepare(rel_path)
         label = text if text is not None else Path(rel_path).stem
         doc = pymupdf.open()
@@ -48,12 +49,52 @@ class SampleLibrary:
             width, height = (page_sizes or {}).get(number, page_size)
             page = doc.new_page(width=width, height=height)
             page.insert_text((72, 72), f"{label} - page {number}", fontsize=14)
+        _add_bookmarks(doc, bookmarks)
         if password:
             doc.save(path, encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw=password, owner_pw=password)
         elif owner_password:
             doc.save(path, encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw=owner_password, permissions=0)
         else:
             doc.save(path)
+        doc.close()
+        return self._settled(path)
+
+    def scanned_pdf(
+        self,
+        rel_path: str,
+        pages: int = 1,
+        dpi: int = 150,
+        ocr_text: str | None = None,
+        bookmarks: int = 0,
+        strips: int = 1,
+        background_dpi: int | None = None,
+        rotated: bool = False,
+    ) -> Path:
+        """A PDF whose A4 pages are pictures, as from a scanner: each page greyscale
+        image at `dpi`, covering it, different for each rel_path. With `ocr_text`, each
+        page also carries it as invisible text, as OCR software adds. `strips` cuts each
+        page's picture into that many bands, as some scanners store them. With
+        `background_dpi`, a second, coarser picture lies under it, as in a layered (MRC)
+        scan. `rotated` stores each picture on its side, turned a quarter to show."""
+        path = self._prepare(rel_path)
+        doc = pymupdf.open()
+        seed = sum(rel_path.encode())
+        for number in range(1, pages + 1):
+            page = doc.new_page(width=595, height=842)
+            if background_dpi:
+                page.insert_image(page.rect, pixmap=_picture(595, 842, background_dpi, seed, number))
+            band = 842 / strips
+            for strip in range(strips):
+                rect = pymupdf.Rect(0, strip * band, 595, (strip + 1) * band)
+                if rotated:
+                    picture = _picture(rect.height, rect.width, dpi, seed, number)
+                    page.insert_image(rect, pixmap=picture, rotate=90)
+                else:
+                    page.insert_image(rect, pixmap=_picture(rect.width, rect.height, dpi, seed + strip, number))
+            if ocr_text:
+                page.insert_text((72, 72), ocr_text, fontsize=14, render_mode=3)
+        _add_bookmarks(doc, bookmarks)
+        doc.save(path, deflate=True)
         doc.close()
         return self._settled(path)
 
@@ -102,3 +143,18 @@ class SampleLibrary:
         path = self.root / rel_path
         path.parent.mkdir(parents=True, exist_ok=True)
         return path
+
+
+def _add_bookmarks(doc: "pymupdf.Document", count: int) -> None:
+    if count:
+        doc.set_toc([[1, f"Chapter {n}", min(n, doc.page_count)] for n in range(1, count + 1)])
+
+
+def _picture(width: float, height: float, dpi: int, seed: int, number: int) -> "pymupdf.Pixmap":
+    """A white greyscale picture of `width` x `height` points at `dpi`, with a little ink
+    that differs by `seed` and page `number`."""
+    pixmap = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, round(width / 72 * dpi), round(height / 72 * dpi)), False)
+    pixmap.clear_with(255)
+    for offset in range(20):
+        pixmap.set_pixel((seed + offset * 7) % pixmap.width, (number * 13 + offset) % pixmap.height, (0,))
+    return pixmap

@@ -1,13 +1,20 @@
 // Moving a Book out of the Library from the page (ADR 0006): deleting it to the Library
-// Root's Deleted folder after a confirmation that names where each Book File goes, a
-// notice with Undo, and the Moved Books panel, where any move whose files are still
-// where they were moved to can be undone, after a reload too.
+// Root's Deleted folder, or setting a copy aside in its Duplicates folder, after a
+// confirmation that names where each Book File goes; a notice with Undo; and the Moved
+// Books panel, where any move whose files are still where they were moved to can be
+// undone, after a reload too.
 //
 // `onMoved(move)` runs once a Book has moved out, `onMovedBack(move)` once it's back.
+// `beforeCarryOver(bookId)` runs, and is waited for, before a Reading Position is carried
+// over to that Book: its tab must be closed, or it would save its own place over it.
 
-export function createMoves({ onMoved, onMovedBack }) {
+export function createMoves({ onMoved, onMovedBack, beforeCarryOver = async () => {} }) {
   const dialog = document.getElementById("move-dialog");
   const heading = document.getElementById("move-dialog-heading");
+  const explanation = document.getElementById("move-dialog-text");
+  const carryOver = document.getElementById("carry-over");
+  const carryOverCheck = document.getElementById("carry-over-check");
+  const carryOverText = document.getElementById("carry-over-text");
   const moveList = document.getElementById("move-list");
   const moveError = document.getElementById("move-error");
   const confirmButton = document.getElementById("move-confirm");
@@ -17,7 +24,7 @@ export function createMoves({ onMoved, onMovedBack }) {
   const movedList = document.getElementById("moved-list");
   const movedEmpty = document.getElementById("moved-empty");
   const movedError = document.getElementById("moved-error");
-  let pending = null; // { book, sources } while the confirmation is open
+  let pending = null; // { book, kind, sources, carryTo } while the confirmation is open
   let lastMove = null; // the move the notice offers to undo
 
   document.getElementById("move-cancel").addEventListener("click", () => dialog.close());
@@ -30,30 +37,42 @@ export function createMoves({ onMoved, onMovedBack }) {
   document.getElementById("moved-books").addEventListener("click", showPanel);
   document.getElementById("moved-close").addEventListener("click", () => panel.close());
 
+  const askToDelete = (book) => ask(book, DELETE);
+  const askToSetAside = (book) => ask(book, SET_ASIDE);
+
   // Ask where the Book's files would go, and show that for confirmation.
-  async function askToDelete(book) {
-    const answer = await request(`/api/books/${book.book_id}/deletion`);
-    heading.textContent = `Delete ${book.title}?`;
+  async function ask(book, kind) {
+    const answer = await request(kind.plan(book));
+    heading.textContent = kind.heading(book);
+    explanation.textContent = kind.explanation;
+    confirmButton.textContent = kind.confirm;
     moveError.textContent = answer.ok ? "" : answer.detail;
     const moves = answer.ok ? answer.body.moves : [];
     moveList.replaceChildren(...moves.map(moveItem));
+    const offer = answer.ok ? answer.body.carry_over ?? null : null;
+    carryOver.hidden = offer === null;
+    carryOverCheck.checked = false; // only ever when asked: pages may not line up
+    if (offer) carryOverText.textContent = `Carry my place (page ${offer.locator.value}) over to the copy I'm keeping`;
     confirmButton.disabled = !answer.ok;
-    pending = { book, sources: moves.map((move) => move.from) };
+    pending = { book, kind, sources: moves.map((move) => move.from), carryTo: offer?.book_id ?? null };
     if (!dialog.open) dialog.showModal();
   }
 
   async function confirm() {
     if (!pending) return;
-    const { book, sources } = pending;
+    const { book, kind, sources, carryTo } = pending;
     confirmButton.disabled = true;
-    const answer = await request(`/api/books/${book.book_id}/delete`, { from: sources });
+    const body = { from: sources };
+    if (kind === SET_ASIDE) body.carry_over_to = carryTo && carryOverCheck.checked ? carryTo : null;
+    if (body.carry_over_to) await beforeCarryOver(body.carry_over_to);
+    const answer = await request(kind.move(book), body);
     confirmButton.disabled = false;
     if (!answer.ok) {
       moveError.textContent = answer.detail;
       return;
     }
     dialog.close();
-    showNotice(answer.body.move);
+    showNotice(answer.body.move, body.carry_over_to && !answer.body.carried_over);
     onMoved(answer.body.move);
   }
 
@@ -69,9 +88,11 @@ export function createMoves({ onMoved, onMovedBack }) {
     return true;
   }
 
-  function showNotice(move) {
+  function showNotice(move, notCarried = false) {
     lastMove = move;
-    noticeText.textContent = `Moved ${move.title} to ${move.folder}.`;
+    noticeText.textContent =
+      `Moved ${move.title} to ${move.folder}.` +
+      (notCarried ? " Your place wasn't carried over: the copy you kept has been started." : "");
     notice.hidden = false;
   }
 
@@ -124,8 +145,28 @@ export function createMoves({ onMoved, onMovedBack }) {
     return item;
   }
 
-  return { askToDelete };
+  return { askToDelete, askToSetAside };
 }
+
+const DELETE = {
+  plan: (book) => `/api/books/${book.book_id}/deletion`,
+  move: (book) => `/api/books/${book.book_id}/delete`,
+  heading: (book) => `Delete ${book.title}?`,
+  explanation:
+    "Its Book Files move to the Deleted folder in the Library Root, where you can empty them out yourself. " +
+    "Nothing is deleted for good, and you can undo this.",
+  confirm: "Move to Deleted",
+};
+
+const SET_ASIDE = {
+  plan: (book) => `/api/books/${book.book_id}/set-aside`,
+  move: (book) => `/api/books/${book.book_id}/set-aside`,
+  heading: (book) => `Move ${book.title} to Duplicates?`,
+  explanation:
+    "This copy's Book Files move to the Duplicates folder in the Library Root, where you can empty them out " +
+    "yourself. Nothing is deleted for good, and you can undo this.",
+  confirm: "Move to Duplicates",
+};
 
 function moveItem(move) {
   const item = document.createElement("li");

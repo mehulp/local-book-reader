@@ -8,6 +8,7 @@ import sqlite3
 import string
 import threading
 from collections.abc import Callable, Sequence
+import dataclasses
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -308,6 +309,24 @@ class ReaderStateStore:
                 (book_id,),
             ).fetchone()
         return StoredPosition(*row[:-1], started=bool(row[-1])) if row else None
+
+    def carry_position_over(self, from_book_id: str, to_book_id: str, page_count: int | None, writer: str) -> bool:
+        """Give the second Book the first one's page (within its `page_count`), from the
+        top, at the zoom "auto", as started: in one step with checking that the second
+        hasn't been started, so a save landing in between can't be overwritten. Only a
+        page Locator carries over. Whether it was carried over."""
+        with self._lock:
+            place, kept = self.position(from_book_id), self.position(to_book_id)
+            if place is None or place.locator_type != "page" or (kept is not None and kept.started):
+                return False
+            page = int(place.locator_value)
+            if page_count:
+                page = min(page, page_count)
+            carried = dataclasses.replace(
+                place, locator_value=str(page), zoom="auto", scroll_ratio=0.0, writer=writer, sequence=0, started=True
+            )
+            self.save_position(to_book_id, carried)
+            return True
 
     def started_books(self, limit: int) -> list[str]:
         """Started Books that are on the Shelf (they have a Book File), most recently read
