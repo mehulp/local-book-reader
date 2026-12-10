@@ -83,6 +83,28 @@ main { flex: 1; min-height: 0; position: relative; }
   margin-bottom: 12px;
 }
 
+.shelf-filters { display: flex; gap: 8px; margin-right: auto; min-width: 0; }
+
+.shelf-filters select, .shelf-filters input {
+  font: inherit;
+  font-size: 14px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: white;
+  color: var(--ink);
+}
+
+.shelf-filters input { width: 280px; min-width: 0; }
+
+.shelf-filters select:focus-visible, .shelf-filters input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+/* While the Shelf is narrowed down, what was asked for comes first. */
+.narrowed .continue-reading { display: none; }
+
 .scan-status { color: var(--muted); font-size: 13px; }
 
 .rescan {
