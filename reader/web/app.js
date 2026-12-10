@@ -2,6 +2,7 @@ import { watchScans } from "./library-scans.js";
 import { savesSettled } from "./reading-position.js";
 import { libraryAvailable, reopenWhenBack, watchServer } from "./server-watch.js";
 import { createReaderTabs, fetchTabSet } from "./reader-tabs.js";
+import { createMoves } from "./moves.js";
 
 const shelfSection = document.getElementById("shelf");
 const shelfStatus = document.getElementById("shelf-status");
@@ -11,6 +12,7 @@ const searchBox = document.getElementById("shelf-search");
 const bookList = document.getElementById("books");
 const continueSection = document.getElementById("continue-reading");
 const continueList = document.getElementById("continue-books");
+const deleteBookButton = document.getElementById("delete-book");
 let refreshes = 0; // Continue Reading loads so far; only the latest is shown
 let shelfLoads = 0; // Shelf loads so far; only the latest is shown
 let categoryLoads = 0; // Category list loads so far; only the latest is shown
@@ -34,7 +36,23 @@ const readerTabs = createReaderTabs({
     refreshContinueReading();
     scans.check(); // a scan may have started meanwhile, from another window
   },
+  onActiveChanged: (book) => {
+    activeBook = book;
+    deleteBookButton.hidden = book === null;
+  },
 });
+let activeBook = null; // the active Reader Tab's Book; null on the Shelf
+
+// A Book moved out leaves the Shelf at once, and its tab closes. Moved back, it returns.
+const moves = createMoves({
+  onMoved: (move) => {
+    readerTabs.close(move.book_id);
+    readerTabs.showShelf();
+    reloadShelf();
+  },
+  onMovedBack: () => reloadShelf(),
+});
+deleteBookButton.addEventListener("click", () => activeBook && moves.askToDelete(activeBook));
 // Closing or hiding the window must not lose the last few seconds of reading. Hiding
 // saves by fetch, so a refresh of Continue Reading on coming back can wait for it;
 // closing uses a beacon, the surest way out of a page that is going away.
@@ -220,8 +238,16 @@ function bookCard(book) {
   button.append(cover, details);
   button.addEventListener("click", () => readerTabs.open(book));
 
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "delete-card";
+  remove.textContent = "Delete";
+  remove.setAttribute("aria-label", `Delete ${book.title}`);
+  remove.addEventListener("click", () => moves.askToDelete(book));
+
   const item = document.createElement("li");
-  item.append(button);
+  item.className = "shelf-book";
+  item.append(button, remove);
   return item;
 }
 

@@ -11,6 +11,7 @@
     <div id="tabs" class="tabs" role="tablist" aria-label="Reader Tabs">
       <button type="button" id="shelf-tab" class="tab shelf-tab" role="tab" aria-selected="true">Shelf</button>
     </div>
+    <button type="button" id="delete-book" class="bar-button delete-book" hidden>Delete Book</button>
   </header>
   <main>
     <section id="shelf" aria-label="Shelf">
@@ -23,7 +24,13 @@
                  placeholder="Search by title, author or folder" autocomplete="off">
         </div>
         <span id="scan-status" class="scan-status"></span>
+        <button type="button" id="moved-books" class="rescan">Moved Books</button>
         <button type="button" id="rescan" class="rescan">Rescan</button>
+      </div>
+      <div id="move-notice" class="move-notice" role="status" hidden>
+        <span id="move-notice-text"></span>
+        <button type="button" id="move-notice-undo" class="link-button">Undo</button>
+        <button type="button" id="move-notice-dismiss" class="link-button" aria-label="Dismiss">×</button>
       </div>
       <section id="continue-reading" class="continue-reading" aria-labelledby="continue-reading-heading" hidden>
         <h2 id="continue-reading-heading">Continue Reading</h2>
@@ -51,6 +58,27 @@
       </div>
     </section>
   </main>
+  <dialog id="move-dialog" class="move-dialog" aria-labelledby="move-dialog-heading">
+    <h2 id="move-dialog-heading"></h2>
+    <p>Its Book Files move to the Deleted folder in the Library Root, where you can empty them out
+      yourself. Nothing is deleted for good, and you can undo this.</p>
+    <ul id="move-list" class="move-list"></ul>
+    <p id="move-error" class="move-error" role="alert"></p>
+    <div class="dialog-buttons">
+      <button type="button" id="move-cancel" class="rescan">Cancel</button>
+      <button type="button" id="move-confirm" class="rescan danger">Move to Deleted</button>
+    </div>
+  </dialog>
+  <dialog id="moved-dialog" class="move-dialog" aria-labelledby="moved-dialog-heading">
+    <h2 id="moved-dialog-heading">Moved Books</h2>
+    <p>Books moved out of the Library whose files are still where they were moved to.</p>
+    <p id="moved-empty" class="moved-empty" hidden>Nothing to undo.</p>
+    <ul id="moved-list" class="move-list"></ul>
+    <p id="moved-error" class="move-error" role="alert"></p>
+    <div class="dialog-buttons">
+      <button type="button" id="moved-close" class="rescan">Close</button>
+    </div>
+  </dialog>
   <script type="module" src="/static/app.js"></script>
 </body>
 </html>

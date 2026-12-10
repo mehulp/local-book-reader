@@ -13,7 +13,8 @@ const VIEWER_URL = "/static/pdfjs/web/viewer.html";
 const TABS_URL = "/api/reader-tabs";
 const LIVE_VIEWERS = 2;
 
-// `onShelfShown()` runs when the reader goes to the Shelf.
+// `onShelfShown()` runs when the reader goes to the Shelf, and `onActiveChanged(book)`
+// whenever the active tab changes, with its Book, or null for the Shelf.
 export function createReaderTabs({
   tabList,
   shelfTab,
@@ -22,6 +23,7 @@ export function createReaderTabs({
   viewers,
   unreadablePanel,
   onShelfShown = () => {},
+  onActiveChanged = () => {},
 }) {
   const tabs = []; // in strip order: { book, item, button, iframe, keeper }
   let active = null; // the active tab; null when the Shelf is showing
@@ -55,6 +57,19 @@ export function createReaderTabs({
       else away.push(bookId);
     }
     activate(tabFor(activeBookId) ?? null, { save: false });
+  }
+
+  // The Book is gone from the Library for good, not just Missing (it was moved out): its
+  // tab closes, and it leaves the saved set.
+  function close(bookId) {
+    away = away.filter((other) => other !== bookId);
+    const tab = tabFor(bookId);
+    if (tab) closeTab(tab);
+    else save();
+  }
+
+  function showShelf() {
+    if (active !== null) activate(null);
   }
 
   // The window is going away: send every live viewer's latest Reading Position by beacon.
@@ -113,6 +128,7 @@ export function createReaderTabs({
     unreadablePanel.hidden = !tab?.book.unreadable;
     // The window's title too: the launcher knows the window by it (reader/launcher.py).
     document.title = tab ? `${tab.book.title} · Local Book Reader` : "Local Book Reader";
+    onActiveChanged(tab?.book ?? null);
 
     for (const extra of recent.filter((other) => other.iframe).slice(LIVE_VIEWERS)) discard(extra);
     if (saveTabs) save();
@@ -160,7 +176,7 @@ export function createReaderTabs({
       .catch(() => {}); // the next change saves the whole set again
   }
 
-  return { open, restore, flushAll, saveAll };
+  return { open, restore, close, showShelf, flushAll, saveAll };
 }
 
 // The saved tab set, or null if it couldn't be read: then no tabs are restored, and the

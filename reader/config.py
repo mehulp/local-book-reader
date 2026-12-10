@@ -13,6 +13,11 @@ from pathlib import Path
 DEFAULT_PORT = 47231
 DEFAULT_EXCLUDED_FOLDERS = ("Misc - not books",)
 READER_STATE_FOLDER = ".reader_state"
+# Where the reader moves Book Files out of the Library (ADR 0006): always Excluded
+# Folders, whatever `excluded_folders` says, so a moved Book File never comes back.
+DELETED_FOLDER = "Deleted"
+DUPLICATES_FOLDER = "Duplicates"
+MOVED_OUT_FOLDERS = (DELETED_FOLDER, DUPLICATES_FOLDER)
 
 
 @dataclass(frozen=True)
