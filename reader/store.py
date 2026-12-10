@@ -71,7 +71,7 @@ MIGRATIONS = [
     """,
     """
     CREATE TABLE move_actions (
-        action_id INTEGER PRIMARY KEY,
+        action_id INTEGER PRIMARY KEY AUTOINCREMENT,  -- never reused: a stale Undo must find nothing
         book_id   TEXT NOT NULL REFERENCES books (book_id),
         folder    TEXT NOT NULL,
         moved_at  TEXT NOT NULL

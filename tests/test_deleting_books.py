@@ -288,3 +288,90 @@ def test_another_site_cannot_delete_a_book(library, start_app):
 
     assert response.status_code == 403
     assert files_under(library.root) == ["Fiction/Kim.pdf"]
+
+
+def test_a_book_file_that_cant_be_put_back_stays_recorded_so_it_can_be_undone(library, start_app, monkeypatch):
+    library.pdf("Classics/Kim.pdf")
+    library.copy("Classics/Kim.pdf", "Fiction/Kim.pdf")  # moved second
+    client = start_app()
+    kim = book_ids(client)["Kim"]
+    link = os.link
+
+    def drive_trouble(source, target, **options):  # the second move fails, and so does putting back the first
+        if str(target).endswith(("Deleted/Kim (1).pdf", "Classics/Kim.pdf")):
+            raise PermissionError(13, "The file is in use by another program")
+        return link(source, target, **options)
+
+    monkeypatch.setattr(os, "link", drive_trouble)
+    response = delete(client, kim)
+    monkeypatch.setattr(os, "link", link)
+
+    assert response.status_code == 409
+    assert "Classics/Kim.pdf" in response.json()["detail"]
+    assert files_under(library.root) == ["Deleted/Kim.pdf", "Fiction/Kim.pdf"]
+    assert list(book_ids(client)) == ["Kim"]  # still on the Shelf, from its other Book File
+    [stuck] = moved(client)
+    assert stuck["moves"] == [{"from": "Classics/Kim.pdf", "to": "Deleted/Kim.pdf"}]
+
+    assert undo(client, stuck["action_id"]).status_code == 200
+    assert files_under(library.root) == ["Classics/Kim.pdf", "Fiction/Kim.pdf"]
+
+
+def test_another_book_moved_to_the_same_name_is_not_undone_as_the_first(library, start_app):
+    library.pdf("Fiction/Kim.pdf", text="one edition")
+    library.pdf("Classics/Kim.pdf", text="another edition")
+    client = start_app()
+    first, second = (book["book_id"] for book in client.get("/api/books").json()["books"])
+    one = delete(client, first).json()["move"]
+    (library.root / one["moves"][0]["to"]).unlink()  # emptied out of Deleted
+    two = delete(client, second).json()["move"]
+    assert two["moves"][0]["to"] == one["moves"][0]["to"]  # the name was free again
+
+    assert [move["action_id"] for move in moved(client)] == [two["action_id"]]
+    assert undo(client, one["action_id"]).status_code == 409
+    assert files_under(library.root) == [two["moves"][0]["to"]]
+
+
+def test_an_undone_moves_number_is_never_given_to_another(library, start_app):
+    library.pdf("Fiction/Kim.pdf")
+    library.pdf("Fiction/Shogun.pdf")
+    client = start_app()
+    ids = book_ids(client)
+    kim = delete(client, ids["Kim"]).json()["move"]
+    assert undo(client, kim["action_id"]).status_code == 200
+
+    shogun = delete(client, ids["Shogun"]).json()["move"]
+
+    assert shogun["action_id"] != kim["action_id"]
+    assert undo(client, kim["action_id"]).status_code == 409  # a stale Undo, from another window
+    assert (library.root / "Deleted/Shogun.pdf").is_file()
+
+
+def test_an_undo_that_fails_leaves_no_folders_behind(library, start_app, monkeypatch):
+    library.pdf("Fiction/Kipling/Kim.pdf")
+    client = start_app()
+    action = delete(client, book_ids(client)["Kim"]).json()["move"]
+    (library.root / "Fiction/Kipling").rmdir()
+    (library.root / "Fiction").rmdir()
+
+    def locked(source, target, **options):
+        raise PermissionError(13, "The file is in use by another program")
+
+    monkeypatch.setattr(os, "link", locked)
+    response = undo(client, action["action_id"])
+
+    assert response.status_code == 409
+    assert not (library.root / "Fiction").exists()
+    assert (library.root / "Deleted/Kim.pdf").is_file()
+
+
+def test_a_book_file_that_is_a_link_moves_as_the_link(library, start_app):
+    real = library.pdf("Misc - not books/Kim.pdf")
+    (library.root / "Fiction").mkdir()
+    (library.root / "Fiction/Kim.pdf").symlink_to(real)
+    client = start_app()
+
+    assert delete(client, book_ids(client)["Kim"]).status_code == 200
+
+    assert (library.root / "Deleted/Kim.pdf").is_symlink()
+    assert real.is_file() and os.stat(real).st_nlink == 1
