@@ -300,3 +300,21 @@ main { flex: 1; min-height: 0; position: relative; }
 .moved-empty[hidden] { display: none; }
 .dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; }
 .danger { border-color: #b3261e; color: #b3261e; }
+
+/* The Duplicates view (#23). */
+.duplicates-dialog { max-width: min(60rem, 95vw); }
+.duplicate-sets { margin: 0 0 12px; padding-left: 18px; }
+.duplicate-sets li { margin-bottom: 6px; }
+.duplicates-dialog h3 { font-size: 15px; margin: 8px 0; }
+.suggestion { color: var(--ink) !important; }
+.comparison-scroll { overflow-x: auto; margin-bottom: 12px; }
+.comparison { border-collapse: collapse; font-size: 14px; }
+.comparison th, .comparison td { border-bottom: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+.comparison th[scope="row"] { color: var(--muted); font-weight: normal; white-space: nowrap; }
+.comparison th[scope="col"] { font-weight: normal; max-width: 16rem; }
+.comparison th.suggested { outline: 2px solid var(--accent); outline-offset: -2px; }
+.comparison-cover { display: block; width: 64px; margin-bottom: 6px; border: 1px solid var(--line); }
+.comparison-place { display: block; font-family: Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
+.comparison td .rescan { display: block; margin-bottom: 6px; }
+.carry-over { display: block; margin: 0 0 12px; font-size: 14px; }
+.carry-over[hidden] { display: none; }

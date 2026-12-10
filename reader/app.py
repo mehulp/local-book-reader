@@ -2,6 +2,7 @@
 the UI use to look after the server's life (ADR 0003)."""
 
 import asyncio
+import dataclasses
 import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
@@ -9,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -17,7 +18,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from reader import __version__, moves, positions, reader_tabs
+from reader import __version__, duplicates, moves, positions, reader_tabs
+from reader.book_facts import BookFacts, book_facts
+from reader.inspection import UnreadablePdf
 from reader.config import Config
 from reader.heartbeat import Heartbeat
 from reader.identity import APP_ID, APP_NAME, SHUTDOWN_HEADER
@@ -221,6 +224,81 @@ def create_app(
                 entries.append(shelf_entry(book) | {"position": positions.to_api(stored)})
         return {"books": entries}
 
+    # Books sharing a Title and Author, to compare and tidy up (#23).
+    @app.get("/api/duplicates")
+    def duplicate_sets(request: Request) -> dict:
+        found = duplicates.duplicate_sets(store_of(request).books_with_files())
+        return {
+            "sets": [
+                {"title": name.title, "author": name.author, "books": [shelf_entry(book) for book in members]}
+                for name, members in found
+            ]
+        }
+
+    # Worked out when asked for, then kept for as long as the server runs: a Book ID is
+    # derived from content, so its facts never change.
+    known_facts: dict[str, BookFacts | None] = {}  # None: unreadable
+
+    def facts_of(request: Request, book_id: str) -> BookFacts | None:
+        if book_id not in known_facts:
+            known_facts[book_id] = read_facts(store_of(request).rel_paths_of(book_id))
+        return known_facts[book_id]
+
+    def read_facts(rel_paths: list[str]) -> BookFacts | None:
+        for rel_path in rel_paths:
+            try:
+                return book_facts(config.library_root / rel_path)
+            except OSError:
+                continue  # gone or locked just now: try another copy
+            except UnreadablePdf:
+                return None
+        raise HTTPException(status_code=404, detail="No such Book")
+
+    @app.get("/api/duplicates/suggestion")
+    def suggestion(request: Request, book_id: list[str] = Query()) -> dict:
+        keep, reason = duplicates.suggest({each: facts_of(request, each) for each in book_id})
+        return {"keep": keep, "reason": reason}
+
+    @app.get("/api/books/{book_id}/facts")
+    def facts(book_id: str, request: Request) -> dict:
+        found = facts_of(request, book_id)
+        if found is None:
+            return {"unreadable": True} | {field: None for field in BookFacts.__dataclass_fields__}
+        return {"unreadable": False} | dataclasses.asdict(found)
+
+    # Moving the unwanted copy of a set to the Duplicates folder (ADR 0006). The page is
+    # offered the kept copy's Reading Position to carry over, and only carries it if asked.
+    def in_a_set(store: ReaderStateStore, book_id: str) -> None:
+        if not duplicates.set_of(store.books_with_files(), book_id):
+            raise moves.MoveRefused("That Book shares its Title and Author with no other Book, so nothing was moved.")
+
+    @app.get("/api/books/{book_id}/set-aside")
+    def set_aside_plan(book_id: str, request: Request) -> dict:
+        store = store_of(request)
+        in_a_set(store, book_id)
+        planned = moves.plan(config, store, book_id, moves.DUPLICATES)
+        kept = duplicates.carry_over_target(store, book_id)
+        place = store.position(book_id)
+        return {
+            "moves": [{"from": move.source, "to": move.target} for move in planned],
+            "carry_over": {"book_id": kept, "page": int(place.locator_value)} if kept and place else None,
+        }
+
+    @app.post("/api/books/{book_id}/set-aside")
+    def set_aside(book_id: str, confirmed: ConfirmedSetAside, request: Request) -> dict:
+        library = library_of(request)
+        in_a_set(library.store, book_id)
+        if confirmed.carry_over_to is not None and confirmed.carry_over_to != duplicates.carry_over_target(
+            library.store, book_id
+        ):
+            raise moves.MoveRefused("Your place can't be carried over to that copy, so nothing was moved.")
+        record = moves.move_out(
+            config, library.store, library.scans, book_id, moves.DUPLICATES, confirmed.sources, positions.timestamp(clock())
+        )
+        if confirmed.carry_over_to is not None:
+            duplicates.carry_place_over(library.store, book_id, confirmed.carry_over_to, f"carried-over-{record.action_id}")
+        return {"move": move_entry(record)}
+
     # Deleting a Book moves its Book Files to the Library Root's Deleted folder (ADR 0006).
     # The page asks where they would go, shows that, and confirms with the same files.
     @app.get("/api/books/{book_id}/deletion")
@@ -279,6 +357,10 @@ def create_app(
 
 class ConfirmedMove(BaseModel):
     sources: list[str] = Field(alias="from")  # the Book Files the page showed
+
+
+class ConfirmedSetAside(ConfirmedMove):
+    carry_over_to: str | None = None  # the kept Book, to carry the Reading Position over to
 
 
 def move_entry(record: MoveRecord) -> dict:

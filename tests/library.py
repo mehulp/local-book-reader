@@ -34,13 +34,14 @@ class SampleLibrary:
         owner_password: str | None = None,
         page_size: tuple[float, float] = (595, 842),
         page_sizes: dict[int, tuple[float, float]] | None = None,
+        bookmarks: int = 0,
     ) -> Path:
         """Write a real PDF. Each page carries `text` (default: the file's name) and its
         page number, so different rel_paths give different content. With `password`,
         the PDF can't be opened without it. With only `owner_password`, it opens freely
         but forbids printing, copying and editing. `page_size` is (width, height) in
         points; the default is A4. `page_sizes` overrides it for some pages, by page
-        number."""
+        number. `bookmarks` adds that many outline entries."""
         path = self._prepare(rel_path)
         label = text if text is not None else Path(rel_path).stem
         doc = pymupdf.open()
@@ -48,12 +49,38 @@ class SampleLibrary:
             width, height = (page_sizes or {}).get(number, page_size)
             page = doc.new_page(width=width, height=height)
             page.insert_text((72, 72), f"{label} - page {number}", fontsize=14)
+        _add_bookmarks(doc, bookmarks)
         if password:
             doc.save(path, encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw=password, owner_pw=password)
         elif owner_password:
             doc.save(path, encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw=owner_password, permissions=0)
         else:
             doc.save(path)
+        doc.close()
+        return self._settled(path)
+
+    def scanned_pdf(
+        self, rel_path: str, pages: int = 1, dpi: int = 150, ocr_text: str | None = None, bookmarks: int = 0
+    ) -> Path:
+        """A PDF whose A4 pages are pictures, as from a scanner: each page one greyscale
+        image at `dpi`, covering it, different for each rel_path. With `ocr_text`, each
+        page also carries it as invisible text, as OCR software adds."""
+        path = self._prepare(rel_path)
+        doc = pymupdf.open()
+        seed = sum(rel_path.encode())
+        for number in range(1, pages + 1):
+            page = doc.new_page(width=595, height=842)
+            pixmap = pymupdf.Pixmap(
+                pymupdf.csGRAY, pymupdf.IRect(0, 0, round(595 / 72 * dpi), round(842 / 72 * dpi)), False
+            )
+            pixmap.clear_with(255)
+            for offset in range(20):  # some ink, so each file's content differs
+                pixmap.set_pixel((seed + offset * 7) % pixmap.width, (number * 13 + offset) % pixmap.height, (0,))
+            page.insert_image(page.rect, pixmap=pixmap)
+            if ocr_text:
+                page.insert_text((72, 72), ocr_text, fontsize=14, render_mode=3)
+        _add_bookmarks(doc, bookmarks)
+        doc.save(path, deflate=True)
         doc.close()
         return self._settled(path)
 
@@ -102,3 +129,8 @@ class SampleLibrary:
         path = self.root / rel_path
         path.parent.mkdir(parents=True, exist_ok=True)
         return path
+
+
+def _add_bookmarks(doc: "pymupdf.Document", count: int) -> None:
+    if count:
+        doc.set_toc([[1, f"Chapter {n}", min(n, doc.page_count)] for n in range(1, count + 1)])
