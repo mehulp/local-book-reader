@@ -1,17 +1,14 @@
-"""Run the reader's server: `python -m reader`. Binds to localhost only (ADR 0003)."""
+"""Run the reader's server: `python -m reader`."""
 
 import logging
 
-import uvicorn
-
-from reader.app import create_app
 from reader.config import load_config
+from reader.server import build_server
 
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s:     %(message)s")  # as uvicorn's
-    config = load_config()
-    uvicorn.run(create_app(config), host="127.0.0.1", port=config.port)
+    build_server(load_config()).run()
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 import { watchScans } from "./library-scans.js";
 import { savesSettled } from "./reading-position.js";
+import { libraryAvailable, reopenWhenBack, watchServer } from "./server-watch.js";
 import { createReaderTabs, fetchTabSet } from "./reader-tabs.js";
 
 const shelfSection = document.getElementById("shelf");
@@ -45,12 +46,15 @@ searchBox.addEventListener("input", () => {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(loadShelf, SEARCH_PAUSE_MS);
 });
+let libraryOpened = false; // once true, a Library found gone means a fresh start once it's back
+watchServer({ onLibraryLost: () => libraryOpened && reopenWhenBack() });
 // Cards become clickable only once the open tabs are known, so opening a Book can't race
 // the restore and give it a second tab. Every Shelf load waits for this.
-const restored = start();
+const restored = libraryAvailable().then(start);
 
 // The open tabs are restored from the whole Shelf, so it loads whole at first.
 async function start() {
+  libraryOpened = true;
   shelfStatus.textContent = "Loading…";
   const refresh = ++refreshes;
   const load = ++shelfLoads;

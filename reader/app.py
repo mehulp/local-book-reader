@@ -1,22 +1,26 @@
-"""The HTTP app: the Shelf API, Book content, and the web UI (ADR 0003)."""
+"""The HTTP app: the Shelf API, Book content, the web UI, and the routes the launcher and
+the UI use to look after the server's life (ADR 0003)."""
 
 import asyncio
+import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from reader import positions, reader_tabs
+from reader import __version__, positions, reader_tabs
 from reader.config import Config
-from reader.covers import Covers
-from reader.scanner import scan
+from reader.heartbeat import Heartbeat
+from reader.library import CANT_OPEN, NOT_FOUND, STOPPING, Library, LibraryUnavailable
 from reader.scans import Scans
 from reader.shelf import categories, narrowed
 from reader.store import ReaderStateStore, ReaderTabs, StoredBook, StoredPosition
@@ -25,33 +29,99 @@ from reader.titles import book_name
 WEB = Path(__file__).parent / "web"
 PLACEHOLDER_COVER = WEB / "placeholder-cover.svg"
 CONTINUE_READING_LIMIT = 12
+APP_ID = "local-book-reader"  # what the launcher looks for in /api/health
+# Asking the server to stop needs this header as well: the launcher sends it.
+SHUTDOWN_HEADER = "X-Local-Book-Reader"
+# Only pages served by the reader itself may use it. A page elsewhere that points its
+# own name at 127.0.0.1 (DNS rebinding) still sends that name as the Host, so it's
+# refused; and anything a browser sends that changes something carries its page's
+# Origin, which must be the reader's own.
+LOCAL_HOSTS = ["127.0.0.1", "localhost"]
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+UNAVAILABLE = {
+    NOT_FOUND: "Library drive not found",
+    CANT_OPEN: "Couldn't open the Library's reader data",
+    STOPPING: "The reader is stopping",
+}
 
 
 def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def create_app(config: Config, clock: Callable[[], datetime] = utc_now) -> FastAPI:
+def create_app(
+    config: Config,
+    clock: Callable[[], datetime] = utc_now,
+    stop: Callable[[], None] | None = None,
+    heartbeat_clock: Callable[[], float] = time.monotonic,
+) -> FastAPI:
+    """`clock` is the time of day, for Reading Positions. `stop` asks the server running
+    the app to shut down cleanly; without it (in process, under tests) the shutdown route
+    can't stop anything and no heartbeat is watched for. `heartbeat_clock` measures the
+    silence, in seconds."""
+
+    # Made afresh each time the app starts, so an app can be started again once stopped.
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        if not config.library_root.is_dir():
-            raise RuntimeError(f"Library Root not found: {config.library_root}")
-        store = ReaderStateStore(config.reader_state_dir / "reader.db")
-        covers = Covers(config.reader_state_dir / "covers")
-        store.restart_tab_minutes(positions.timestamp(clock()))
-        scans = Scans(lambda progress: scan(config, store, covers, progress))
-        app.state.store = store
-        app.state.covers = covers
-        app.state.scans = scans
-        scans.start()  # in the background: the Shelf is served at once from what's known
+        library = app.state.library = Library(config, clock)
+        heartbeat = app.state.heartbeat = Heartbeat(on_silence=stop, clock=heartbeat_clock) if stop else None
+        # If the drive is there (a slow one may take a while to answer); if not, a later
+        # request tries again.
+        await asyncio.to_thread(library.check)
+        if heartbeat:
+            heartbeat.start()
         yield
-        await asyncio.to_thread(scans.stop)  # off the event loop: it may wait a little
-        store.close()
+        if heartbeat:
+            heartbeat.stop()
+        await asyncio.to_thread(library.close)  # off the event loop: a Scan may take a moment
 
     app = FastAPI(title="Local Book Reader", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS)
+
+    @app.middleware("http")
+    async def own_pages_only(request: Request, call_next):
+        origin = request.headers.get("origin")
+        if request.method not in SAFE_METHODS and origin is not None:
+            if urlsplit(origin).netloc != request.headers.get("host"):
+                return JSONResponse({"detail": "Only the reader's own pages may do this"}, status_code=403)
+        return await call_next(request)
+
+    @app.exception_handler(LibraryUnavailable)
+    def library_unavailable(request: Request, error: LibraryUnavailable) -> JSONResponse:
+        return JSONResponse({"detail": UNAVAILABLE[error.reason], "reason": error.reason}, status_code=503)
+
+    def library_of(request: Request) -> Library:
+        return request.app.state.library
 
     def store_of(request: Request) -> ReaderStateStore:
-        return request.app.state.store
+        return library_of(request).store
+
+    @app.get("/api/health")
+    def health() -> dict:
+        return {"app": APP_ID, "name": "Local Book Reader", "version": __version__}
+
+    # Checks again each time: opens the Library once it's there (Retry in the UI), or
+    # closes it if its drive has gone.
+    @app.get("/api/library")
+    def library_status(request: Request) -> dict:
+        reason = library_of(request).check()
+        return {"available": reason is None, "reason": reason, "library_root": str(config.library_root)}
+
+    # Answers whether the Library is still there, so the page notices a drive unplugged.
+    @app.post("/api/heartbeat")
+    def heartbeat_route(request: Request) -> dict:
+        if request.app.state.heartbeat:
+            request.app.state.heartbeat.beat()
+        return {"library_available": library_of(request).check() is None}
+
+    @app.post("/api/shutdown", status_code=202)
+    def shutdown(request: Request) -> Response:
+        if request.headers.get(SHUTDOWN_HEADER) is None:
+            raise HTTPException(status_code=403, detail=f"Send the {SHUTDOWN_HEADER} header to stop the server")
+        if stop is None:
+            raise HTTPException(status_code=503, detail="This server can't be stopped from here")
+        stop()  # the server finishes this answer, then shuts down cleanly
+        return Response(status_code=202)
 
     # Optionally narrowed to one Category, and to Books matching a search term.
     @app.get("/api/books")
@@ -67,12 +137,12 @@ def create_app(config: Config, clock: Callable[[], datetime] = utc_now) -> FastA
 
     @app.get("/api/scan-status")
     def scan_status(request: Request) -> dict:
-        return request.app.state.scans.status()
+        return library_of(request).scans.status()
 
     # Starts nothing if a scan is running already: that one's result is what to wait for.
     @app.post("/api/rescan", status_code=202)
     def rescan(request: Request) -> dict:
-        scans: Scans = request.app.state.scans
+        scans: Scans = library_of(request).scans
         started = scans.start()
         return {"started": started, **scans.status()}
 
@@ -81,7 +151,7 @@ def create_app(config: Config, clock: Callable[[], datetime] = utc_now) -> FastA
         book = store_of(request).book(book_id)
         if book is None:
             raise HTTPException(status_code=404, detail="No such Book")
-        covers: Covers = request.app.state.covers
+        covers = library_of(request).covers
         if book.unreadable or not covers.has(book_id):
             # Never kept: the Book's real Cover may come along at this same URL.
             return FileResponse(PLACEHOLDER_COVER, media_type="image/svg+xml", headers={"Cache-Control": "no-store"})

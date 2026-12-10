@@ -25,8 +25,8 @@ def test_a_file_replaced_in_place_reopens_in_its_tab_at_the_old_place(page: Page
     library.pdf("Fiction/Kim.pdf", pages=20, text="a better scan")
     page.goto(serve())  # the next launch scans the Library again
 
+    expect(reader_tab(page, "Kim")).to_have_attribute("aria-selected", "true")  # restored
     assert tab_titles(page) == ["Shelf", "Kim"]
-    expect(reader_tab(page, "Kim")).to_have_attribute("aria-selected", "true")
     wait_until_page_top_is(page, 6, page_6_top)
     expect(active_viewer(page).locator('.page[data-page-number="6"] .textLayer')).to_contain_text(
         "a better scan - page 6"

@@ -3,7 +3,7 @@ import sqlite3
 
 from reader.config import Config
 from tests.library import SampleLibrary
-from tests.conftest import scan_finished
+from tests.conftest import LOCAL, scan_finished
 
 MiB = 1 << 20
 
@@ -62,7 +62,7 @@ def test_excluded_folders_come_from_config(library, tmp_path):
     library.pdf("Fiction/Finished.pdf")
     config = Config(library_root=library.root, excluded_folders=("fiction\\drafts",))
 
-    with TestClient(create_app(config)) as client:
+    with TestClient(create_app(config), base_url=LOCAL) as client:
         scan_finished(client)
         assert sorted(shelf(client)) == ["Finished", "Now Included"]
 
