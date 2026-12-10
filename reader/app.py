@@ -19,12 +19,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from reader import __version__, duplicates, moves, positions, reader_tabs
+from reader import __version__, duplicates, moves, positions, reader_tabs, settings
 from reader.book_facts import BookFacts, book_facts
 from reader.inspection import UnreadablePdf
 from reader.config import Config
 from reader.heartbeat import Heartbeat
-from reader.identity import APP_ID, APP_NAME, SHUTDOWN_HEADER
+from reader.identity import APP_ID, APP_NAME, READER_HEADER
 from reader.library import CANT_OPEN, NOT_FOUND, STOPPING, Library, LibraryUnavailable
 from reader.scans import Scans
 from reader.shelf import category_counts, narrowed
@@ -56,11 +56,15 @@ def create_app(
     clock: Callable[[], datetime] = utc_now,
     stop: Callable[[], None] | None = None,
     heartbeat_clock: Callable[[], float] = time.monotonic,
+    config_path: Path | None = None,
+    folder_picker: settings.FolderPicker | None = None,
 ) -> FastAPI:
     """`clock` is the time of day, for Reading Positions. `stop` asks the server running
     the app to shut down cleanly; without it (in process, under tests) the shutdown route
     can't stop anything and no heartbeat is watched for. `heartbeat_clock` measures the
-    silence, in seconds."""
+    silence, in seconds. `config_path` is the settings file `config` was read from, where
+    Settings saves a new Library Root; without it, Settings can't save anything.
+    `folder_picker` opens the system's own folder picker, if there is one."""
 
     # Made afresh each time the app starts, so an app can be started again once stopped.
     @asynccontextmanager
@@ -122,12 +126,51 @@ def create_app(
 
     @app.post("/api/shutdown", status_code=202)
     def shutdown(request: Request) -> Response:
-        if request.headers.get(SHUTDOWN_HEADER) is None:
-            raise HTTPException(status_code=403, detail=f"Send the {SHUTDOWN_HEADER} header to stop the server")
+        only_with_our_header(request, "stop the server")
         if stop is None:
             raise HTTPException(status_code=503, detail="This server can't be stopped from here")
         stop()  # the server finishes this answer, then shuts down cleanly
         return Response(status_code=202)
+
+    # The Library Root in use, and the one saved for the next start if it's another.
+    library_root_setting = settings.LibraryRootSetting(config_path, config.library_root) if config_path else None
+
+    @app.get("/api/settings")
+    def settings_now() -> dict:
+        saved = library_root_setting.saved() if library_root_setting else config.library_root
+        return {
+            "library_root": str(config.library_root),
+            "saved_library_root": str(saved) if saved != config.library_root else None,
+            "can_browse": folder_picker is not None,
+        }
+
+    @app.get("/api/settings/library-root/check")
+    def check_library_root(path: str) -> dict:
+        choice = setting().check(path)
+        return {"path": str(choice.path), "problem": choice.problem, "warning": choice.warning}
+
+    @app.post("/api/settings/library-root")
+    def save_library_root(chosen: ChosenFolder, request: Request) -> dict:
+        only_with_our_header(request, "change the settings")
+        try:
+            setting().save(chosen.path)
+        except settings.SettingRefused as refused:
+            raise HTTPException(status_code=400, detail=str(refused))
+        return settings_now()
+
+    # Waits while the picker is open.
+    @app.post("/api/settings/browse")
+    def browse(request: Request) -> dict:
+        only_with_our_header(request, "open the folder picker")
+        if folder_picker is None:
+            raise HTTPException(status_code=404, detail="There's no folder picker here")
+        chosen = folder_picker.choose_folder()
+        return {"path": str(chosen) if chosen else None}
+
+    def setting() -> settings.LibraryRootSetting:
+        if library_root_setting is None:
+            raise HTTPException(status_code=503, detail="This reader doesn't know where its settings are")
+        return library_root_setting
 
     # Optionally narrowed to one Category, and to Books matching a search term. The total
     # is the whole Shelf's, so the page can say "12 of 179 Books".
@@ -365,12 +408,23 @@ def create_app(
     return app
 
 
+class ChosenFolder(BaseModel):
+    path: str  # as pasted or picked
+
+
 class ConfirmedMove(BaseModel):
     sources: list[str] = Field(alias="from")  # the Book Files the page showed
 
 
 class ConfirmedSetAside(ConfirmedMove):
     carry_over_to: str | None = None  # the kept Book, to carry the Reading Position over to
+
+
+def only_with_our_header(request: Request, action: str) -> None:
+    """A page elsewhere can't send this header without the browser asking the server
+    first, which it never agrees to; the reader's own page and launcher send it."""
+    if request.headers.get(READER_HEADER) is None:
+        raise HTTPException(status_code=403, detail=f"Send the {READER_HEADER} header to {action}")
 
 
 def move_entry(record: MoveRecord) -> dict:

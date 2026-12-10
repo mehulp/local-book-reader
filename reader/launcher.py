@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Protocol
 
 from reader.config import Config, default_config_path, load_config
-from reader.identity import APP_ID, APP_NAME, SHUTDOWN_HEADER
+from reader.identity import APP_ID, APP_NAME, READER_HEADER
 
 OURS, FOREIGN, BUSY, NOTHING = "ours", "foreign", "busy", "nothing"
 
@@ -214,7 +214,7 @@ def wait_for(condition: Callable[[], bool], within: float, sleep: Callable[[floa
 
 
 def stop_server(base_url: str) -> None:
-    request = urllib.request.Request(f"{base_url}/api/shutdown", method="POST", headers={SHUTDOWN_HEADER: "launcher"})
+    request = urllib.request.Request(f"{base_url}/api/shutdown", method="POST", headers={READER_HEADER: "launcher"})
     try:
         urllib.request.urlopen(request, timeout=5).close()
     except OSError:

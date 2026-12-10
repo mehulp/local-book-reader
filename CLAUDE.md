@@ -30,4 +30,4 @@ Deploy to Windows (installs or upgrades `%LOCALAPPDATA%\LocalBookReader\app` and
 py.exe "$(wslpath -w scripts/deploy.py)"   # Windows Python, from WSL; add --home/--shortcut-dir to try it elsewhere
 ```
 
-Tests go through two seams only: the HTTP API in process (`start_app` fixture) and the real UI in Chromium (`serve` fixture). The one exception is the launcher and deploy step, which are tested with their Windows layer faked (`tests/test_launcher.py`, `tests/test_deploy.py`) and real servers. Build sample Libraries with `tests/library.py`; don't assert on the database.
+Tests go through two seams only: the HTTP API in process (`start_app` fixture) and the real UI in Chromium (`serve` fixture). The exceptions are the launcher and deploy step, which are tested with their Windows layer faked (`tests/test_launcher.py`, `tests/test_deploy.py`) and real servers, and the server's Windows folder picker, which `start_app` and `serve` take as a fake (`folder_picker` in `tests/conftest.py`). Build sample Libraries with `tests/library.py`; don't assert on the database.

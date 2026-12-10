@@ -4,11 +4,13 @@ to stop itself, when the launcher asks or the UI has gone quiet."""
 import time
 from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
 
 import uvicorn
 
 from reader.app import create_app, utc_now
 from reader.config import Config
+from reader.settings import FolderPicker
 
 HOST = "127.0.0.1"  # never reachable from another machine
 STOP_WITHIN = 5  # seconds that requests still running get to finish when it stops
@@ -19,11 +21,20 @@ def build_server(
     clock: Callable[[], datetime] = utc_now,
     heartbeat_clock: Callable[[], float] = time.monotonic,
     log_level: str = "info",
+    config_path: Path | None = None,
+    folder_picker: FolderPicker | None = None,
 ) -> uvicorn.Server:
     def stop() -> None:
         server.should_exit = True  # uvicorn finishes what it's doing, then shuts down
 
-    app = create_app(config, clock=clock, stop=stop, heartbeat_clock=heartbeat_clock)
+    app = create_app(
+        config,
+        clock=clock,
+        stop=stop,
+        heartbeat_clock=heartbeat_clock,
+        config_path=config_path,
+        folder_picker=folder_picker,
+    )
     server = uvicorn.Server(
         uvicorn.Config(
             app,

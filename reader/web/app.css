@@ -116,6 +116,7 @@ main { flex: 1; min-height: 0; position: relative; }
   background: var(--surface);
   color: var(--ink);
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .rescan:hover:not(:disabled) { background: #eaeef2; }
@@ -219,6 +220,7 @@ main { flex: 1; min-height: 0; position: relative; }
 .server-stopped #shelf, .server-stopped #reader, .server-stopped #library-missing { display: none; }
 .library-root { color: var(--ink); font-family: Consolas, monospace; overflow-wrap: anywhere; }
 .notice .retry-status { margin: 12px 0 0; }
+.notice .retry + .retry { margin-left: 8px; }
 .retry-status:empty { display: none; }
 
 .retry {
@@ -298,6 +300,15 @@ main { flex: 1; min-height: 0; position: relative; }
 .moved-empty[hidden] { display: none; }
 .dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; }
 .danger { border-color: #b3261e; color: #b3261e; }
+
+.settings-dialog { width: min(40rem, 90vw); }
+.settings-dialog .library-root-pending { color: var(--ink); }
+.library-root-pending[hidden] { display: none; }
+.field-label { display: block; font-size: 14px; margin: 0 0 4px; }
+.folder-row { display: flex; gap: 8px; margin: 0 0 12px; }
+.folder-row input { flex: 1; min-width: 0; font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.library-root-warning { color: #b35900 !important; }
+.library-root-warning:empty { display: none; }
 
 /* The Duplicates view (#23). */
 .duplicates-dialog { max-width: min(60rem, 95vw); }

@@ -5,6 +5,7 @@ import { createReaderTabs, fetchTabSet } from "./reader-tabs.js";
 import { createMoves } from "./moves.js";
 import { createDuplicates } from "./duplicates.js";
 import { createShelfList } from "./shelf-list.js";
+import { createSettings } from "./settings.js";
 import { categoriesText, coverImage, deleteButton, pagesText } from "./book-parts.js";
 
 const shelfSection = document.getElementById("shelf");
@@ -112,6 +113,9 @@ searchBox.addEventListener("input", () => {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(loadShelf, SEARCH_PAUSE_MS);
 });
+const settings = createSettings();
+document.getElementById("settings").addEventListener("click", settings.open);
+document.getElementById("library-choose").addEventListener("click", settings.open);
 let libraryOpened = false; // once true, a Library found gone means a fresh start once it's back
 watchServer({ onLibraryLost: () => libraryOpened && reopenWhenBack() });
 // Cards become clickable only once the open tabs are known, so opening a Book can't race
