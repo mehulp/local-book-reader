@@ -58,6 +58,10 @@ _Avoid_: home, grid, library view
 A small image of a **Book**'s first page, shown on the **Shelf**.
 _Avoid_: thumbnail, preview
 
+**Scan**:
+A pass over the **Library Root** that brings the **Shelf** up to date with the **Book Files** on disk. One runs in the background at every launch, and another on a Rescan, never two at once. A file still being written is left for a later **Scan**.
+_Avoid_: sync, index, refresh
+
 ### Reading
 
 **Reading Position**:

@@ -3,6 +3,7 @@ import sqlite3
 
 from reader.config import Config
 from tests.library import SampleLibrary
+from tests.conftest import scan_finished
 
 MiB = 1 << 20
 
@@ -62,6 +63,7 @@ def test_excluded_folders_come_from_config(library, tmp_path):
     config = Config(library_root=library.root, excluded_folders=("fiction\\drafts",))
 
     with TestClient(create_app(config)) as client:
+        scan_finished(client)
         assert sorted(shelf(client)) == ["Finished", "Now Included"]
 
 
@@ -85,18 +87,13 @@ def test_reader_state_is_created_inside_the_library_root_with_a_schema_version(l
         assert connection.execute("PRAGMA user_version").fetchone()[0] >= 1
 
 
-def test_restarting_on_an_existing_reader_state_keeps_the_shelf(library, config):
-    from fastapi.testclient import TestClient
-
-    from reader.app import create_app
-
+def test_restarting_on_an_existing_reader_state_keeps_the_shelf(library, start_app):
     library.pdf("Fiction/Kim.pdf")
     library.pdf("Non-fiction/Sapiens.pdf")
+    before = shelf(start_app())
 
-    with TestClient(create_app(config)) as first:
-        before = shelf(first)
-    with TestClient(create_app(config)) as second:
-        assert shelf(second) == before
+    assert shelf(start_app(wait_for_scan=False)) == before  # before its scan, too
+    assert shelf(start_app()) == before
 
 
 def test_byte_identical_files_are_one_book(library, start_app):

@@ -7,7 +7,7 @@ case-insensitively (Windows file names are), so a case-only rename is not a move
 import sqlite3
 import string
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -124,7 +124,9 @@ class ReaderTabs:
 class ReaderStateStore:
     def __init__(self, database: Path):
         database.parent.mkdir(exist_ok=True)  # never creates the Library Root itself
-        self._lock = threading.Lock()
+        # Reentrant, so one method can build on others in a single step: a scan running
+        # in its own thread can never fall between them.
+        self._lock = threading.RLock()
         self._db = sqlite3.connect(database, check_same_thread=False)
         self._db.execute("PRAGMA journal_mode = WAL")
         self._db.execute("PRAGMA foreign_keys = ON")
@@ -252,6 +254,17 @@ class ReaderStateStore:
             if position.started:
                 self._db.execute("UPDATE reading_positions SET started = 1 WHERE book_id = ?", (book_id,))
 
+    def save_current_position(
+        self, book_id: str, position_at: Callable[[str | None], StoredPosition]
+    ) -> None:
+        """Save to the Book that stands for this one now (see current_book_id), in one
+        step with finding it, so a scan's carry-over can't land in between and leave the
+        save on a Missing Book. `position_at` makes the position, given when that Book's
+        Reader Tab was opened, if it is open."""
+        with self._lock:
+            book_id = self.current_book_id(book_id)
+            self.save_position(book_id, position_at(self.tab_joined_at(book_id)))
+
     def position(self, book_id: str) -> StoredPosition | None:
         with self._lock:
             row = self._db.execute(
@@ -293,7 +306,19 @@ class ReaderStateStore:
 
     def replace_reader_tabs(self, tabs: ReaderTabs, writer: str, sequence: int, now: str) -> None:
         """Replace the whole tab set, unless the same writer has already saved a later one
-        (see save_position). A Book already open keeps the time its tab was opened."""
+        (see save_position). A Book already open keeps the time its tab was opened.
+
+        Each Book is first resolved to the one that stands for it now (a page may still
+        show a Book whose file was replaced), in the same step, so a scan's carry-over
+        can't land in between."""
+        with self._lock:
+            current = [self.current_book_id(book_id) for book_id in tabs.book_ids]
+            tabs = ReaderTabs(
+                tuple(dict.fromkeys(current)), self.current_book_id(tabs.active) if tabs.active else None
+            )
+            self._replace_reader_tabs(tabs, writer, sequence, now)
+
+    def _replace_reader_tabs(self, tabs: ReaderTabs, writer: str, sequence: int, now: str) -> None:
         with self._lock, self._db:
             newer = self._db.execute(
                 "SELECT 1 FROM reader_tab_set WHERE writer = ? AND sequence >= ?", (writer, sequence)

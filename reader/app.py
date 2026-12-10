@@ -1,5 +1,6 @@
 """The HTTP app: the Shelf API, Book content, and the web UI (ADR 0003)."""
 
+import asyncio
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -16,7 +17,8 @@ from reader import positions, reader_tabs
 from reader.config import Config
 from reader.covers import Covers
 from reader.scanner import scan
-from reader.store import ReaderStateStore, ReaderTabs, StoredBook
+from reader.scans import Scans
+from reader.store import ReaderStateStore, ReaderTabs, StoredBook, StoredPosition
 from reader.titles import book_name
 
 WEB = Path(__file__).parent / "web"
@@ -35,11 +37,14 @@ def create_app(config: Config, clock: Callable[[], datetime] = utc_now) -> FastA
             raise RuntimeError(f"Library Root not found: {config.library_root}")
         store = ReaderStateStore(config.reader_state_dir / "reader.db")
         covers = Covers(config.reader_state_dir / "covers")
-        scan(config, store, covers)  # at startup, before serving; background scanning comes later
         store.restart_tab_minutes(positions.timestamp(clock()))
+        scans = Scans(lambda progress: scan(config, store, covers, progress))
         app.state.store = store
         app.state.covers = covers
+        app.state.scans = scans
+        scans.start()  # in the background: the Shelf is served at once from what's known
         yield
+        await asyncio.to_thread(scans.stop)  # off the event loop: it may wait a little
         store.close()
 
     app = FastAPI(title="Local Book Reader", lifespan=lifespan, docs_url=None, redoc_url=None)
@@ -53,6 +58,17 @@ def create_app(config: Config, clock: Callable[[], datetime] = utc_now) -> FastA
         books.sort(key=lambda book: (book["title"].casefold(), book["book_id"]))
         return {"books": books}
 
+    @app.get("/api/scan-status")
+    def scan_status(request: Request) -> dict:
+        return request.app.state.scans.status()
+
+    # Starts nothing if a scan is running already: that one's result is what to wait for.
+    @app.post("/api/rescan", status_code=202)
+    def rescan(request: Request) -> dict:
+        scans: Scans = request.app.state.scans
+        started = scans.start()
+        return {"started": started, **scans.status()}
+
     @app.get("/api/books/{book_id}/cover")
     def cover(book_id: str, request: Request) -> FileResponse:
         book = store_of(request).book(book_id)
@@ -60,7 +76,8 @@ def create_app(config: Config, clock: Callable[[], datetime] = utc_now) -> FastA
             raise HTTPException(status_code=404, detail="No such Book")
         covers: Covers = request.app.state.covers
         if book.unreadable or not covers.has(book_id):
-            return FileResponse(PLACEHOLDER_COVER, media_type="image/svg+xml")
+            # Never kept: the Book's real Cover may come along at this same URL.
+            return FileResponse(PLACEHOLDER_COVER, media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
         # A Book ID is derived from content, so its Cover never changes.
         return FileResponse(
             covers.path(book_id),
@@ -107,10 +124,10 @@ def create_app(config: Config, clock: Callable[[], datetime] = utc_now) -> FastA
         return Response(status_code=204)
 
     def save_position(store: ReaderStateStore, book_id: str, position: positions.PdfPosition) -> None:
-        book_id = store.current_book_id(book_id)
-        joined_at = store.tab_joined_at(book_id)
-        tab_joined_at = datetime.fromisoformat(joined_at) if joined_at else None
-        store.save_position(book_id, position.to_stored(clock(), tab_joined_at))
+        def stored(joined_at: str | None) -> StoredPosition:
+            return position.to_stored(clock(), datetime.fromisoformat(joined_at) if joined_at else None)
+
+        store.save_current_position(book_id, stored)
 
     @app.get("/api/continue-reading")
     def continue_reading(request: Request) -> dict:
@@ -133,10 +150,7 @@ def create_app(config: Config, clock: Callable[[], datetime] = utc_now) -> FastA
         unknown = set(tab_set.book_ids) - store.known_book_ids(tab_set.book_ids)
         if unknown:
             raise HTTPException(status_code=422, detail=f"No such Books: {sorted(unknown)}")
-        # A page that still shows a Book whose file was replaced names the old Book ID.
-        current = [store.current_book_id(book_id) for book_id in tab_set.book_ids]
-        active = store.current_book_id(tab_set.active) if tab_set.active else None
-        tabs = ReaderTabs(tuple(dict.fromkeys(current)), active)
+        tabs = ReaderTabs(tuple(tab_set.book_ids), tab_set.active)
         store.replace_reader_tabs(tabs, tab_set.writer, tab_set.sequence, positions.timestamp(clock()))
         return Response(status_code=204)
 
@@ -165,7 +179,9 @@ def shelf_entry(book: StoredBook) -> dict:
         "page_count": book.page_count,
         "unreadable": book.unreadable,
         "categories": list(book.categories),
-        "cover_url": f"/api/books/{book.book_id}/cover",
+        # A new URL once the Book is read, so a placeholder the browser already shows
+        # for it gives way to the real Cover.
+        "cover_url": f"/api/books/{book.book_id}/cover" + ("" if book.inspected else "?pending"),
         "content_url": f"/api/books/{book.book_id}/content",
         "position_url": f"/api/books/{book.book_id}/position",
     }
