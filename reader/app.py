@@ -20,6 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from reader import __version__, positions, reader_tabs
 from reader.config import Config
 from reader.heartbeat import Heartbeat
+from reader.identity import APP_ID, APP_NAME, SHUTDOWN_HEADER
 from reader.library import CANT_OPEN, NOT_FOUND, STOPPING, Library, LibraryUnavailable
 from reader.scans import Scans
 from reader.shelf import categories, narrowed
@@ -29,13 +30,10 @@ from reader.titles import book_name
 WEB = Path(__file__).parent / "web"
 PLACEHOLDER_COVER = WEB / "placeholder-cover.svg"
 CONTINUE_READING_LIMIT = 12
-APP_ID = "local-book-reader"  # what the launcher looks for in /api/health
-# Asking the server to stop needs this header as well: the launcher sends it.
-SHUTDOWN_HEADER = "X-Local-Book-Reader"
-# Only pages served by the reader itself may use it. A page elsewhere that points its
-# own name at 127.0.0.1 (DNS rebinding) still sends that name as the Host, so it's
-# refused; and anything a browser sends that changes something carries its page's
-# Origin, which must be the reader's own.
+# Only the reader's own pages may use the server. A page elsewhere that points its own
+# name at 127.0.0.1 (DNS rebinding) still sends that name as the Host, so it's refused;
+# and anything a browser sends that changes something carries its page's Origin, which
+# must be the reader's own.
 LOCAL_HOSTS = ["127.0.0.1", "localhost"]
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 UNAVAILABLE = {
@@ -98,7 +96,7 @@ def create_app(
 
     @app.get("/api/health")
     def health() -> dict:
-        return {"app": APP_ID, "name": "Local Book Reader", "version": __version__}
+        return {"app": APP_ID, "name": APP_NAME, "version": __version__}
 
     # Checks again each time: opens the Library once it's there (Retry in the UI), or
     # closes it if its drive has gone.
