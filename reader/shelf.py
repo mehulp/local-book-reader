@@ -27,6 +27,12 @@ def categories(books: list[StoredBook]) -> list[str]:
     return list(distinct.values())
 
 
+def category_counts(books: list[StoredBook]) -> list[tuple[str, int]]:
+    """Every Category as `categories` lists it, with how many Books are in it. A Book in
+    two Categories counts in both."""
+    return [(name, len(narrowed(books, name, None))) for name in categories(books)]
+
+
 def narrowed(books: list[StoredBook], category: str | None, search: str | None) -> list[StoredBook]:
     """The Books in `category` that match `search`; either may be left out, and a blank
     search matches everything."""

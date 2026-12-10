@@ -5,6 +5,7 @@ import { createReaderTabs, fetchTabSet } from "./reader-tabs.js";
 
 const shelfSection = document.getElementById("shelf");
 const shelfStatus = document.getElementById("shelf-status");
+const shelfCount = document.getElementById("shelf-count");
 const categoryFilter = document.getElementById("category-filter");
 const searchBox = document.getElementById("shelf-search");
 const bookList = document.getElementById("books");
@@ -60,12 +61,12 @@ async function start() {
   const load = ++shelfLoads;
   loadCategories();
   await scans.check(); // first, so a scan that changes the Shelf after this load reloads it
-  const [books, tabSet, started] = await Promise.all([fetchBooks({}), fetchTabSet(), fetchContinueReading()]);
-  if (!books) return;
-  if (load === shelfLoads) renderShelf(books, {});
+  const [shelf, tabSet, started] = await Promise.all([fetchBooks({}), fetchTabSet(), fetchContinueReading()]);
+  if (!shelf) return;
+  if (load === shelfLoads) renderShelf(shelf, {});
   if (started && refresh === refreshes) renderContinueReading(started);
   if (tabSet) {
-    readerTabs.restore(tabSet.book_ids, tabSet.active, new Map(books.map((book) => [book.book_id, book])));
+    readerTabs.restore(tabSet.book_ids, tabSet.active, new Map(shelf.books.map((book) => [book.book_id, book])));
   }
 }
 
@@ -83,9 +84,9 @@ async function loadShelf() {
   clearTimeout(searchTimer);
   const load = ++shelfLoads;
   const narrowing = { category: categoryFilter.value, search: searchBox.value.trim() };
-  const books = await fetchBooks(narrowing);
+  const shelf = await fetchBooks(narrowing);
   await restored;
-  if (books && load === shelfLoads) renderShelf(books, narrowing);
+  if (shelf && load === shelfLoads) renderShelf(shelf, narrowing);
 }
 
 async function fetchBooks({ category, search }) {
@@ -95,7 +96,7 @@ async function fetchBooks({ category, search }) {
   try {
     const response = await fetch(`/api/books${query.toString() ? `?${query}` : ""}`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return (await response.json()).books;
+    return await response.json(); // the Books, and how many the whole Shelf holds
   } catch (error) {
     shelfStatus.textContent = `Couldn't load the Shelf (${error.message}).`;
     return null;
@@ -149,9 +150,11 @@ function placeIn(entry) {
   return entry.page_count ? `Page ${page} of ${entry.page_count}` : `Page ${page}`;
 }
 
-function renderShelf(books, { category, search }) {
+function renderShelf({ books, total }, { category, search }) {
   const narrowed = Boolean(category || search);
   bookList.replaceChildren(...books.map(bookCard));
+  shelfCount.textContent = narrowed ? `${books.length} of ${booksText(total)}` : booksText(total);
+  shelfCount.hidden = total === 0;
   shelfSection.classList.toggle("narrowed", narrowed);
   if (books.length > 0) shelfStatus.textContent = "";
   else if (narrowed) shelfStatus.textContent = "No Books match.";
@@ -159,25 +162,38 @@ function renderShelf(books, { category, search }) {
   else shelfStatus.textContent = scans.idle ? "No Books found in the Library." : "";
 }
 
+function booksText(count) {
+  return count === 1 ? "1 Book" : `${count} Books`;
+}
+
 // Keeps the chosen Category chosen, as long as it still has Books. The options are
-// rebuilt only when the list has changed: rebuilding closes the dropdown if it's open.
+// rebuilt only when the Categories have changed, and only their counts are updated when
+// those are all that changed: rebuilding closes the dropdown if it's open, and during a
+// Scan the counts change all the time.
 async function loadCategories() {
   const load = ++categoryLoads;
-  let categories;
+  let listing;
   try {
     const response = await fetch("/api/categories");
     if (!response.ok) return;
-    categories = (await response.json()).categories;
+    listing = await response.json();
   } catch {
     return; // keep the list as it was
   }
   if (load !== categoryLoads) return; // a newer list is on its way, or here already
-  const listed = [...categoryFilter.options].slice(1).map((option) => option.value);
-  if (listed.length === categories.length && listed.every((name, i) => name === categories[i])) return;
-  const chosen = categoryFilter.value;
-  const options = categories.map((name) => new Option(name, name));
-  categoryFilter.replaceChildren(new Option("All Categories", ""), ...options);
-  categoryFilter.value = categories.includes(chosen) ? chosen : "";
+  const entries = [{ name: "", label: "All Categories", count: listing.total }].concat(
+    listing.categories.map(({ name, count }) => ({ name, label: name, count })),
+  );
+  const options = [...categoryFilter.options];
+  if (options.length !== entries.length || options.some((option, i) => option.value !== entries[i].name)) {
+    const chosen = categoryFilter.value;
+    categoryFilter.replaceChildren(...entries.map(({ name }) => new Option("", name)));
+    categoryFilter.value = entries.some(({ name }) => name === chosen) ? chosen : "";
+  }
+  [...categoryFilter.options].forEach((option, i) => {
+    const text = `${entries[i].label} (${entries[i].count})`;
+    if (option.text !== text) option.text = text;
+  });
 }
 
 function bookCard(book) {
