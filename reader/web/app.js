@@ -5,6 +5,7 @@ import { createReaderTabs, fetchTabSet } from "./reader-tabs.js";
 import { createMoves } from "./moves.js";
 import { createDuplicates } from "./duplicates.js";
 import { createShelfList } from "./shelf-list.js";
+import { categoriesText, coverImage, deleteButton, pagesText } from "./book-parts.js";
 
 const shelfSection = document.getElementById("shelf");
 const shelfStatus = document.getElementById("shelf-status");
@@ -262,12 +263,7 @@ async function loadCategories() {
 }
 
 function bookCard(book) {
-  const cover = document.createElement("img");
-  cover.className = "book-cover";
-  cover.src = book.cover_url;
-  cover.alt = ""; // the Title and Author next to it say what it is
-  cover.loading = "lazy";
-
+  const cover = coverImage(book, "book-cover");
   const pages = pagesText(book);
   const details = document.createElement("span");
   details.className = "book-details";
@@ -275,7 +271,7 @@ function bookCard(book) {
     textSpan("book-title", book.title),
     ...(book.author ? [textSpan("book-author", book.author)] : []),
     ...(pages ? [textSpan("book-pages", pages)] : []),
-    textSpan("book-categories", book.categories.join(" · ")),
+    textSpan("book-categories", categoriesText(book)),
   );
 
   const button = document.createElement("button");
@@ -285,12 +281,7 @@ function bookCard(book) {
   button.append(cover, details);
   button.addEventListener("click", () => readerTabs.open(book));
 
-  const remove = document.createElement("button");
-  remove.type = "button";
-  remove.className = "delete-card";
-  remove.textContent = "Delete";
-  remove.setAttribute("aria-label", `Delete ${book.title}`);
-  remove.addEventListener("click", () => moves.askToDelete(book));
+  const remove = deleteButton(book, "delete-card", (chosen) => moves.askToDelete(chosen));
 
   const item = document.createElement("li");
   item.className = "shelf-book";
@@ -305,9 +296,3 @@ function textSpan(className, text) {
   return span;
 }
 
-// Nothing when the page count isn't known yet (the Book couldn't be inspected so far).
-function pagesText(book) {
-  if (book.unreadable) return "Can't be opened";
-  if (book.page_count == null) return null;
-  return book.page_count === 1 ? "1 page" : `${book.page_count} pages`;
-}

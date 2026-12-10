@@ -4,14 +4,16 @@
 // The sort lives only as long as the page: each launch starts in the usual order. Books
 // that arrive during a Scan take their place in the current sort.
 
+import { categoriesText, coverImage, deleteButton, pagesText } from "./book-parts.js";
+
 const COMPARE = {
-  title: (a, b) => text(a.title, b.title),
-  author: (a, b) => text(a.author, b.author),
+  title: (a, b) => compareText(a.title, b.title),
+  author: (a, b) => compareText(a.author, b.author),
   pages: (a, b) => a.page_count - b.page_count,
 };
 // Rows with nothing to sort by (no Author; a page count not known, or unreadable) go
 // last whichever way the column is sorted.
-const MISSING = {
+const UNSORTABLE = {
   title: () => false,
   author: (book) => !book.author,
   pages: (book) => book.page_count == null || book.unreadable,
@@ -22,7 +24,7 @@ const MISSING = {
 const ARROWS = { ascending: "▲", descending: "▼", none: "" };
 
 export function createShelfList({ table, onOpen, onDelete }) {
-  const rows = table.tBodies[0];
+  const tbody = table.tBodies[0];
   let books = [];
   let sort = null; // { key, descending } once a heading has been clicked
 
@@ -40,7 +42,7 @@ export function createShelfList({ table, onOpen, onDelete }) {
   }
 
   function draw() {
-    rows.replaceChildren(...sorted().map(row));
+    tbody.replaceChildren(...sorted().map(row));
     for (const heading of table.querySelectorAll("th[data-sort]")) {
       const order = sort?.key === heading.dataset.sort ? (sort.descending ? "descending" : "ascending") : "none";
       heading.setAttribute("aria-sort", order);
@@ -50,25 +52,19 @@ export function createShelfList({ table, onOpen, onDelete }) {
 
   function sorted() {
     if (!sort) return books;
-    const missing = MISSING[sort.key];
+    const unsortable = UNSORTABLE[sort.key];
     const compare = COMPARE[sort.key];
     const direction = sort.descending ? -1 : 1;
     return [...books].sort(
       (a, b) =>
-        missing(a) - missing(b) ||
-        (missing(a) ? 0 : direction * compare(a, b)) ||
-        text(a.title, b.title) ||
-        text(a.book_id, b.book_id),
+        unsortable(a) - unsortable(b) ||
+        (unsortable(a) ? 0 : direction * compare(a, b)) ||
+        compareText(a.title, b.title) ||
+        compareText(a.book_id, b.book_id),
     );
   }
 
   function row(book) {
-    const cover = document.createElement("img");
-    cover.className = "list-cover";
-    cover.src = book.cover_url;
-    cover.alt = "";
-    cover.loading = "lazy";
-
     const open = document.createElement("button");
     open.type = "button";
     open.className = "list-title";
@@ -78,23 +74,16 @@ export function createShelfList({ table, onOpen, onDelete }) {
     title.scope = "row";
     title.append(open);
 
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "delete-row";
-    remove.textContent = "Delete";
-    remove.setAttribute("aria-label", `Delete ${book.title}`);
-    remove.addEventListener("click", () => onDelete(book));
-
     const tr = document.createElement("tr");
     tr.dataset.bookId = book.book_id;
     if (book.unreadable) tr.className = "unreadable-book";
     tr.append(
-      cell(cover),
+      cell(coverImage(book, "list-cover")),
       title,
       cell(book.author ?? ""),
-      cell(book.categories.join(" · ")),
-      cell(pages(book), "list-pages"),
-      cell(remove),
+      cell(categoriesText(book)),
+      cell(pagesText(book, { bare: true }) ?? "", "list-pages"),
+      cell(deleteButton(book, "delete-row", onDelete)),
     );
     return tr;
   }
@@ -109,11 +98,6 @@ function cell(content, className) {
   return td;
 }
 
-function pages(book) {
-  if (book.unreadable) return "Can't be opened";
-  return book.page_count == null ? "" : String(book.page_count);
-}
-
-function text(a, b) {
+function compareText(a, b) {
   return (a ?? "").localeCompare(b ?? "", undefined, { sensitivity: "base", numeric: true });
 }

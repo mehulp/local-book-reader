@@ -4,7 +4,7 @@ import re
 
 from playwright.sync_api import Page, expect
 
-from tests.browser.reader_ui import reader_tab
+from tests.browser.reader_ui import continue_card, continue_reading, reader_tab, save_reading_position
 
 
 def build(library):
@@ -136,16 +136,13 @@ def test_continue_reading_stays_as_cards_above_the_list(page: Page, library, ser
     build(library)
     base_url = serve()
     kim = next(b for b in page.request.get(f"{base_url}/api/books").json()["books"] if b["title"] == "Kim")
-    position = {"format": "pdf", "locator": {"type": "page", "value": 2}, "zoom": "auto", "scroll_ratio": 0,
-                "writer": "test", "sequence": 1}
-    assert page.request.put(f"{base_url}{kim['position_url']}", data=position).ok
+    save_reading_position(page, base_url, kim, 2)
     page.goto(base_url)
 
     switch_to(page, "List")
 
-    continue_row = page.get_by_role("region", name="Continue Reading")
-    expect(continue_row.get_by_role("button", name=re.compile("^Kim"))).to_be_visible()
-    expect(continue_row.locator(".continue-book")).to_have_count(1)
+    expect(continue_card(page, "Kim")).to_be_visible()
+    expect(continue_reading(page).locator(".continue-book")).to_have_count(1)
 
 
 def test_books_found_by_a_rescan_take_their_place_in_the_current_sort(page: Page, library, serve):
@@ -171,3 +168,31 @@ def test_a_book_is_deleted_from_its_row(page: Page, library, serve):
 
     expect(body_rows(page)).to_have_count(4)
     assert "Shogun" not in column(page, "Title")
+
+
+def test_the_keyboard_reaches_each_row_and_enter_opens_its_book(page: Page, library, serve):
+    build(library)
+    page.goto(serve())
+    switch_to(page, "List")
+    sort_by(page, "Pages")  # focus is now on the Pages heading
+
+    page.keyboard.press("Tab")  # past the last heading, to the first row's Title
+    expect(shelf_table(page).get_by_role("button", name="Kim", exact=True)).to_be_focused()
+    page.keyboard.press("Tab")  # its Delete button
+    expect(shelf_table(page).get_by_role("button", name="Delete Kim", exact=True)).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(shelf_table(page).get_by_role("button", name="Sapiens", exact=True)).to_be_focused()
+    page.keyboard.press("Enter")
+
+    expect(reader_tab(page, "Sapiens")).to_have_attribute("aria-selected", "true")
+
+
+def test_a_list_with_nothing_to_show_shows_no_headings(page: Page, library, serve):
+    build(library)
+    page.goto(serve())
+    switch_to(page, "List")
+
+    page.get_by_role("searchbox", name="Search the Shelf").fill("no such book")
+
+    expect(page.locator("#shelf-status")).to_have_text("No Books match.")
+    expect(page.locator("#book-table")).not_to_be_visible()

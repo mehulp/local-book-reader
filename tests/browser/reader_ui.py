@@ -49,3 +49,17 @@ def continue_reading(page: Page) -> Locator:
 
 def continue_card(page: Page, title: str) -> Locator:
     return continue_reading(page).get_by_role("button", name=re.compile(f"^{re.escape(title)}"))
+
+
+def save_reading_position(page: Page, base_url: str, book: dict, page_number: int, scroll_ratio: float = 0.0) -> None:
+    """Save a Reading Position for the Book (as the Shelf's API lists it), as a page
+    would, before the test opens the reader."""
+    position = {
+        "format": "pdf",
+        "locator": {"type": "page", "value": page_number},
+        "zoom": "auto",
+        "scroll_ratio": scroll_ratio,
+        "writer": "test",
+        "sequence": 1,
+    }
+    assert page.request.put(f"{base_url}{book['position_url']}", data=position).ok

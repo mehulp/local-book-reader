@@ -241,10 +241,7 @@ main { flex: 1; min-height: 0; position: relative; }
 /* Deleting a Book (ADR 0006): a Delete button on each card, shown on hover or focus;
    another in the top bar for the active Reader Tab; the confirmation; Moved Books. */
 .shelf-book { position: relative; }
-.delete-card {
-  position: absolute;
-  top: 6px;
-  right: 6px;
+.quiet-delete {
   font: inherit;
   font-size: 12px;
   padding: 2px 8px;
@@ -255,8 +252,9 @@ main { flex: 1; min-height: 0; position: relative; }
   cursor: pointer;
   opacity: 0;
 }
-.shelf-book:hover .delete-card, .delete-card:focus-visible { opacity: 1; }
-.delete-card:hover, .delete-card:focus-visible { color: #b3261e; border-color: #b3261e; }
+.quiet-delete:focus-visible, .shelf-book:hover .quiet-delete, .book-table tr:hover .quiet-delete { opacity: 1; }
+.quiet-delete:hover, .quiet-delete:focus-visible { color: #b3261e; border-color: #b3261e; }
+.delete-card { position: absolute; top: 6px; right: 6px; }
 
 .delete-book {
   margin: 0 0 6px auto;
@@ -348,6 +346,4 @@ main { flex: 1; min-height: 0; position: relative; }
 .list-title:hover, .list-title:focus-visible { color: var(--accent); text-decoration: underline; }
 .list-pages { white-space: nowrap; }
 .book-table .unreadable-book .list-pages { color: #b35900; }
-.delete-row { font: inherit; font-size: 12px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: white; color: var(--muted); cursor: pointer; opacity: 0; }
-.book-table tr:hover .delete-row, .delete-row:focus-visible { opacity: 1; }
-.delete-row:hover, .delete-row:focus-visible { color: #b3261e; border-color: #b3261e; }
+.book-table:has(tbody:empty) { display: none; } /* "No Books match." says it all */

@@ -3,7 +3,7 @@ and the unwanted copy moved to the Duplicates folder (#23, ADR 0006)."""
 
 from playwright.sync_api import Page, expect
 
-from tests.browser.reader_ui import reader_tab, shelf_card, show_shelf
+from tests.browser.reader_ui import reader_tab, save_reading_position, shelf_card, show_shelf
 
 
 def build(library):
@@ -79,9 +79,7 @@ def test_the_place_is_carried_over_only_when_ticked(page: Page, library, serve):
     books = page.request.get(f"{base_url}/api/duplicates").json()["sets"][0]["books"]
     scan = next(b for b in books if page.request.get(f"{base_url}/api/books/{b['book_id']}/facts").json()["kind"] == "scan")
     text_pdf = next(b for b in books if b is not scan)
-    position = {"format": "pdf", "locator": {"type": "page", "value": 3}, "zoom": "auto", "scroll_ratio": 0.5,
-                "writer": "test", "sequence": 1}
-    assert page.request.put(f"{base_url}{scan['position_url']}", data=position).ok
+    save_reading_position(page, base_url, scan, 3, scroll_ratio=0.5)
     page.goto(base_url)
     view = open_duplicates(page)
     view.get_by_role("button", name="The Stranger · Albert Camus · 2 copies").click()
@@ -103,9 +101,7 @@ def test_a_carried_over_place_is_not_lost_to_the_kept_copys_open_tab(page: Page,
     base_url = serve()
     books = page.request.get(f"{base_url}/api/duplicates").json()["sets"][0]["books"]
     scan, text_pdf = books  # in the order of their paths: Fiction/Scans/… first
-    position = {"format": "pdf", "locator": {"type": "page", "value": 3}, "zoom": "auto", "scroll_ratio": 0.5,
-                "writer": "test", "sequence": 1}
-    assert page.request.put(f"{base_url}{scan['position_url']}", data=position).ok
+    save_reading_position(page, base_url, scan, 3, scroll_ratio=0.5)
     page.goto(base_url)
     view = open_duplicates(page)
     view.get_by_role("button", name="The Stranger · Albert Camus · 2 copies").click()
