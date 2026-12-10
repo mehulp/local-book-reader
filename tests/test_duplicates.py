@@ -236,7 +236,7 @@ def test_the_place_is_offered_to_an_unstarted_copy_and_carried_over_only_when_as
     pair = Pair(library, start_app, clock)
     pair.read(pair.old, page=4)
 
-    assert pair.offer(pair.old)["carry_over"] == {"book_id": pair.new, "page": 4}
+    assert pair.offer(pair.old)["carry_over"] == {"book_id": pair.new, "locator": {"type": "page", "value": 4}}
     assert pair.set_aside(pair.old).status_code == 200  # not asked
 
     assert pair.position(pair.new) is None

@@ -52,7 +52,7 @@ export function createMoves({ onMoved, onMovedBack, beforeCarryOver = async () =
     const offer = answer.ok ? answer.body.carry_over ?? null : null;
     carryOver.hidden = offer === null;
     carryOverCheck.checked = false; // only ever when asked: pages may not line up
-    if (offer) carryOverText.textContent = `Carry my place (page ${offer.page}) over to the copy I'm keeping`;
+    if (offer) carryOverText.textContent = `Carry my place (page ${offer.locator.value}) over to the copy I'm keeping`;
     confirmButton.disabled = !answer.ok;
     pending = { book, kind, sources: moves.map((move) => move.from), carryTo: offer?.book_id ?? null };
     if (!dialog.open) dialog.showModal();

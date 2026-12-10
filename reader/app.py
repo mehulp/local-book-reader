@@ -257,7 +257,7 @@ def create_app(
             try:
                 return book_facts(config.library_root / rel_path)
             except OSError:
-                continue  # gone or locked just now: try another copy
+                continue  # gone or locked just now: try another Book File
             except UnreadablePdf:
                 return None
         raise HTTPException(status_code=404, detail="No such Book")
@@ -289,7 +289,8 @@ def create_app(
         place = store.position(book_id)
         return {
             "moves": [{"from": move.source, "to": move.target} for move in planned],
-            "carry_over": {"book_id": kept, "page": int(place.locator_value)} if kept and place else None,
+            # A typed Locator, as Reading Positions are everywhere (ADR 0005).
+            "carry_over": {"book_id": kept, "locator": positions.to_api(place)["locator"]} if kept and place else None,
         }
 
     @app.post("/api/books/{book_id}/set-aside")
