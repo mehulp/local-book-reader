@@ -4,11 +4,15 @@ Run it with Windows Python, from the repository wherever it lives:
 
     py \\\\wsl.localhost\\Ubuntu\\home\\<you>\\projects\\pdf-reader\\scripts\\deploy.py
 
-It installs into %LOCALAPPDATA%\\LocalBookReader:
+It installs into %LOCALAPPDATA%\\LocalBookReader (or --home):
 - app\\           the reader's code, replaced on every deploy, with its own Python
-                 environment in app\\.venv (made once; its packages brought up to date)
+                 environment in app\\.venv. That's made once, with what the reader needs;
+                 a later deploy fetches only what a new version needs that isn't there,
+                 so it works offline when nothing new is needed.
 - config.toml    made with the defaults if there isn't one; never overwritten
-and puts a "Local Book Reader" shortcut in the Start menu. A reader that's running is
+and puts a "Local Book Reader" shortcut in the Start menu (or --shortcut-dir), which runs
+the reader with these settings: a trial install under another --home is a separate
+reader, with its own settings, logs and Edge profile. A reader that's running is
 asked to stop first, so nothing is in use while it's replaced. The Reader State lives in
 the Library, and is never touched; nor are Edge's profile or the logs, next to app\\.
 """
@@ -24,6 +28,7 @@ import time
 import tomllib
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
 
@@ -34,6 +39,7 @@ from reader.config import DEFAULT_EXCLUDED_FOLDERS, DEFAULT_PORT  # noqa: E402
 from reader.identity import APP_ID, APP_NAME, SHUTDOWN_HEADER  # noqa: E402
 
 DEFAULT_LIBRARY_ROOT = r"E:\Pdf books"
+BUILD_TOOLS = "setuptools>=75"  # as pyproject.toml's [build-system] requires
 STOP_WITHIN = 20  # seconds for a running reader to stop
 
 
@@ -43,13 +49,17 @@ class Tools(Protocol):
     def create_shortcut(self, shortcut: Path, target: Path, arguments: str, working_dir: Path) -> None: ...
 
 
-def deploy(source: Path, home: Path, shortcut_dir: Path, tools: Tools) -> None:
+def deploy(
+    source: Path, home: Path, shortcut_dir: Path, tools: Tools, stop: Callable[[Path], None] | None = None
+) -> None:
+    """`stop` asks a running reader to stop, given the config's path: stop_running_reader
+    unless a test says otherwise."""
     viewer = source / "reader" / "web" / "pdfjs" / "web" / "viewer.html"
     if not viewer.is_file():
         _fetch_pdfjs(source)
 
     home.mkdir(parents=True, exist_ok=True)
-    stop_running_reader(home / "config.toml")
+    (stop or stop_running_reader)(home / "config.toml")
 
     app = home / "app"
     app.mkdir(exist_ok=True)
@@ -64,8 +74,10 @@ def deploy(source: Path, home: Path, shortcut_dir: Path, tools: Tools) -> None:
     if not python.is_file():
         print(f"Making a Python environment in {venv}")
         tools.run([sys.executable, "-m", "venv", str(venv)])
+        tools.run([str(python), "-m", "pip", "install", "--quiet", BUILD_TOOLS])
     print("Installing the reader and what it needs")
-    tools.run([str(python), "-m", "pip", "install", "--quiet", "--upgrade", "--editable", str(app)])
+    # Built with the environment's own build tools, so nothing is fetched to build it.
+    tools.run([str(python), "-m", "pip", "install", "--quiet", "--no-build-isolation", "--editable", str(app)])
 
     config = home / "config.toml"
     if not config.exists():
@@ -75,7 +87,7 @@ def deploy(source: Path, home: Path, shortcut_dir: Path, tools: Tools) -> None:
     shortcut = shortcut_dir / f"{APP_NAME}.lnk"
     print(f"Adding {shortcut}")
     shortcut_dir.mkdir(parents=True, exist_ok=True)
-    tools.create_shortcut(shortcut, venv / "Scripts" / "pythonw.exe", "-m reader.launcher", app)
+    tools.create_shortcut(shortcut, venv / "Scripts" / "pythonw.exe", f'-m reader.launcher --config "{config}"', app)
     print("Done. Start the reader from the Start menu.")
 
 
@@ -92,14 +104,20 @@ def default_config() -> str:
 def stop_running_reader(config: Path) -> None:
     port = DEFAULT_PORT
     if config.is_file():
-        with config.open("rb") as handle:
-            port = int(tomllib.load(handle).get("port", DEFAULT_PORT))
+        try:
+            with config.open("rb") as handle:
+                port = int(tomllib.load(handle).get("port", DEFAULT_PORT))
+        except (OSError, tomllib.TOMLDecodeError, TypeError, ValueError) as error:
+            raise SystemExit(f"Couldn't read {config}: {error}\nFix it, then deploy again.") from error
     base_url = f"http://127.0.0.1:{port}"
     if not _is_ours(base_url):
         return
     print("Asking the running reader to stop")
     request = urllib.request.Request(f"{base_url}/api/shutdown", method="POST", headers={SHUTDOWN_HEADER: "deploy"})
-    urllib.request.urlopen(request, timeout=5).close()
+    try:
+        urllib.request.urlopen(request, timeout=5).close()
+    except OSError as error:
+        raise SystemExit(f"Couldn't ask the running reader to stop ({error}). Close its window, then deploy again.")
     deadline = time.monotonic() + STOP_WITHIN
     while _is_ours(base_url):
         if time.monotonic() > deadline:

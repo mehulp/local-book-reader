@@ -8,12 +8,15 @@ import ctypes
 import os
 import subprocess
 import winreg
+from collections.abc import Callable
 from ctypes import wintypes
 from pathlib import Path
 
 from reader.identity import APP_NAME
 
-EDGE_CLASS = "Chrome_WidgetWin_1"  # the window class of Edge's (Chromium's) windows
+EDGE_CLASS = "Chrome_WidgetWin_1"  # the window class of every Chromium (and Electron) app's windows
+EDGE_EXE = "msedge.exe"  # so the process behind the window must be Edge's
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 SW_RESTORE = 9
 MB_OK_ICONERROR = 0x10
 APP_PATHS = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe"
@@ -28,6 +31,14 @@ user32.IsIconic.argtypes = [wintypes.HWND]
 user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.SetForegroundWindow.argtypes = [wintypes.HWND]
 user32.MessageBoxW.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.UINT]
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+kernel32.OpenProcess.restype = wintypes.HANDLE
+kernel32.QueryFullProcessImageNameW.argtypes = [
+    wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)
+]
+kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 
 
 class WindowsPlatform:
@@ -56,14 +67,14 @@ class WindowsPlatform:
                 pass
         return next((path for path in candidates if path.is_file()), None)
 
-    def start_edge(self, command: list[str]) -> subprocess.Popen:
-        return subprocess.Popen(command)
+    def start_edge(self, command: list[str]) -> None:
+        subprocess.Popen(command)
 
-    def window_exists(self, title: str) -> bool:
-        return self._window(title) is not None
+    def window_exists(self, is_ours: Callable[[str], bool]) -> bool:
+        return self._window(is_ours) is not None
 
-    def bring_forward(self, title: str) -> bool:
-        window = self._window(title)
+    def bring_forward(self, is_ours: Callable[[str], bool]) -> bool:
+        window = self._window(is_ours)
         if window is None:
             return False
         if user32.IsIconic(window):
@@ -74,19 +85,40 @@ class WindowsPlatform:
     def show_error(self, message: str) -> None:
         user32.MessageBoxW(None, message, APP_NAME, MB_OK_ICONERROR)
 
-    def _window(self, title: str) -> int | None:
-        """A visible Edge window with exactly this title, if there is one."""
+    def _window(self, is_ours: Callable[[str], bool]) -> int | None:
+        """A visible window of Edge's whose title `is_ours`, if there is one."""
         found: list[int] = []
 
         def visit(window: int, _: int) -> bool:
-            if user32.IsWindowVisible(window) and _text(user32.GetClassNameW, window) == EDGE_CLASS:
-                if _text(user32.GetWindowTextW, window) == title:
-                    found.append(window)
-                    return False  # stop looking
+            if (
+                user32.IsWindowVisible(window)
+                and _text(user32.GetClassNameW, window) == EDGE_CLASS
+                and is_ours(_text(user32.GetWindowTextW, window))
+                and _process_name(window) == EDGE_EXE
+            ):
+                found.append(window)
+                return False  # stop looking
             return True
 
         user32.EnumWindows(EnumWindowsProc(visit), 0)
         return found[0] if found else None
+
+
+def _process_name(window: int) -> str:
+    """The file name of the program that owns the window, in lower case ("" if unknown)."""
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(window, ctypes.byref(pid))
+    process = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+    if not process:
+        return ""
+    try:
+        buffer = ctypes.create_unicode_buffer(32768)
+        size = wintypes.DWORD(len(buffer))
+        if not kernel32.QueryFullProcessImageNameW(process, 0, buffer, ctypes.byref(size)):
+            return ""
+        return Path(buffer.value).name.lower()
+    finally:
+        kernel32.CloseHandle(process)
 
 
 def _text(getter, window: int) -> str:

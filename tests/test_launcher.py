@@ -1,5 +1,5 @@
 """The launcher's decisions, with its Windows layer faked: the real server, a foreign
-process or nothing on the port, and the real HTTP between them."""
+process, one that doesn't answer, or nothing on the port, and the real HTTP between them."""
 
 import dataclasses
 import http.server
@@ -10,33 +10,28 @@ from pathlib import Path
 
 import pytest
 
-from reader.config import Config
-from reader.launcher import launch, run
+from reader.launcher import Patience, is_reader_title, launch
 from reader.server import build_server
 
 EDGE = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
-
-
-class FakeEdge:
-    def __init__(self, on_close):
-        self._on_close = on_close
-
-    def wait(self) -> int:
-        self._on_close()  # the user closes the window
-        return 0
+QUICK = Patience(answer=0.5, busy=1.0, start=10.0, window=1.0, look_every=0.01)
 
 
 class FakeWindows:
-    """Stands in for the Windows layer. Its window is open from Edge's launch until the
-    Edge process ends (or for `window_lingers` more looks, as after a hand-off)."""
+    """Stands in for the Windows layer. Once Edge is started, the reader's window shows up
+    after `window_appears_after` looks (titled with its address until then, as while it
+    loads, or not there at all), and is closed after `window_closes_after` more. Edge's
+    own process is never waited for."""
 
-    def __init__(self, start_server, window_open: bool = False, edge: Path | None = EDGE):
+    def __init__(self, start_server=None, window_title: str | None = None, edge: Path | None = EDGE):
         self.start_server = start_server
-        self.window_open = window_open
+        self.window_title = window_title  # the title of an Edge window open now, if any
         self.edge = edge
-        self.window_lingers = 0
+        self.window_appears_after = 0
+        self.window_closes_after = 2
         self.calls: list[tuple] = []
         self.errors: list[str] = []
+        self._looks_since_edge: int | None = None
 
     def start_backend(self, command, log_file):
         self.calls.append(("start_backend", command, log_file))
@@ -47,24 +42,23 @@ class FakeWindows:
 
     def start_edge(self, command):
         self.calls.append(("start_edge", command))
-        self.window_open = True
-        return FakeEdge(on_close=self._edge_ended)
+        self._looks_since_edge = 0
 
-    def _edge_ended(self):
-        self.calls.append(("edge_ended",))
+    def window_exists(self, is_ours):
+        if self._looks_since_edge is not None:
+            self._looks_since_edge += 1
+            looks = self._looks_since_edge
+            if looks <= self.window_appears_after:
+                self.window_title = "127.0.0.1:47231/"  # still loading
+            elif looks <= self.window_appears_after + self.window_closes_after:
+                self.window_title = "Kim · Local Book Reader"  # with a Book open
+            else:
+                self.window_title = None  # the user closed it
+        return self.window_title is not None and is_ours(self.window_title)
 
-    def window_exists(self, title):
-        assert title == "Local Book Reader"
-        if self.window_lingers:
-            self.window_lingers -= 1
-            return True
-        if ("edge_ended",) in self.calls:
-            self.window_open = False
-        return self.window_open
-
-    def bring_forward(self, title):
-        self.calls.append(("bring_forward", title))
-        return self.window_open
+    def bring_forward(self, is_ours):
+        self.calls.append(("bring_forward",))
+        return self.window_title is not None and is_ours(self.window_title)
 
     def show_error(self, message):
         self.errors.append(message)
@@ -82,17 +76,30 @@ class Running:
 
 
 @pytest.fixture
-def port_config(config) -> Config:
-    return dataclasses.replace(config, port=free_port())
+def settings(library, tmp_path):
+    """The launcher's config.toml, with a free port, next to where its logs and Edge's
+    profile go."""
+    home = tmp_path / "LocalBookReader"
+    home.mkdir()
+    path = home / "config.toml"
+    path.write_text(f"library_root = '{library.root}'\nport = {free_port()}\n")
+    return path
 
 
 @pytest.fixture
-def our_server(port_config):
+def port(settings) -> int:
+    from reader.config import load_config
+
+    return load_config(settings).port
+
+
+@pytest.fixture
+def our_server(config, port):
     """Starts the real server on the configured port, as the launcher's backend would."""
     started: list[Running] = []
 
     def start() -> Running:
-        server = build_server(port_config, log_level="warning")
+        server = build_server(dataclasses.replace(config, port=port), log_level="warning")
         thread = threading.Thread(target=server.run, daemon=True)
         thread.start()
         started.append(Running(server, thread))
@@ -104,114 +111,181 @@ def our_server(port_config):
         running.thread.join(timeout=5)
 
 
+def run(windows, settings, **options) -> int:
+    return launch(windows, settings, sleep=options.pop("sleep", lambda _: time.sleep(0.01)), patience=QUICK)
+
+
 def test_with_nothing_running_it_starts_the_server_opens_edge_and_stops_the_server_after(
-    library, port_config, our_server, tmp_path
+    settings, port, our_server
 ):
     windows = FakeWindows(start_server=our_server)
 
-    assert run(port_config, windows, home=tmp_path) == 0
+    assert run(windows, settings) == 0
 
+    home = settings.parent
     [(_, command, log_file)] = windows.called("start_backend")
-    assert command[1:] == ["-m", "reader"]
-    assert log_file == tmp_path / "server.log"
+    assert command[1:] == ["-m", "reader", "--config", str(settings)]  # its settings, wherever they are
+    assert log_file == home / "server.log"
     assert windows.called("start_edge") == [
         (
             "start_edge",
             [
                 str(EDGE),
-                f"--app=http://127.0.0.1:{port_config.port}/",
-                f"--user-data-dir={tmp_path / 'edge-profile'}",
+                f"--app=http://127.0.0.1:{port}/",
+                f"--user-data-dir={home / 'edge-profile'}",
                 "--no-first-run",
                 "--no-default-browser-check",
             ],
         )
     ]
-    assert stops_soon(port_config.port)
+    assert stops_soon(port)
     assert windows.errors == []
 
 
-def test_with_our_server_running_it_brings_the_window_forward_and_does_nothing_else(
-    library, port_config, our_server, tmp_path
-):
+def test_with_our_server_running_it_brings_the_window_forward_and_does_nothing_else(settings, port, our_server):
     running = our_server()
-    wait_until_listening(port_config.port)
-    windows = FakeWindows(start_server=our_server, window_open=True)
+    wait_until_listening(port)
+    windows = FakeWindows(start_server=our_server, window_title="Kim · Local Book Reader")  # a Book is open
 
-    assert run(port_config, windows, home=tmp_path) == 0
+    assert run(windows, settings) == 0
 
-    assert windows.called("bring_forward") == [("bring_forward", "Local Book Reader")]
+    assert windows.called("bring_forward") == [("bring_forward",)]
     assert windows.called("start_edge") == []
     assert windows.called("start_backend") == []
     assert running.thread.is_alive()  # left running: its window is still open
 
 
-def test_with_our_server_running_but_no_window_it_opens_one(library, port_config, our_server, tmp_path):
+def test_with_our_server_running_but_no_window_it_opens_one(settings, port, our_server):
     our_server()
-    wait_until_listening(port_config.port)
-    windows = FakeWindows(start_server=our_server, window_open=False)
+    wait_until_listening(port)
+    windows = FakeWindows(start_server=our_server, window_title="Local Book Reader Fan Club")  # not ours
 
-    assert run(port_config, windows, home=tmp_path) == 0
+    assert run(windows, settings) == 0
 
     assert windows.called("start_backend") == []  # the one there is used
     assert len(windows.called("start_edge")) == 1
-    assert stops_soon(port_config.port)
+    assert stops_soon(port)
 
 
-def test_a_foreign_process_on_the_port_is_reported_and_nothing_starts(port_config, our_server, tmp_path):
-    with foreign_server(port_config.port):
-        windows = FakeWindows(start_server=our_server)
+@pytest.mark.parametrize(
+    ("title", "ours"),
+    [
+        ("Local Book Reader", True),
+        ("Kim · Local Book Reader", True),
+        ("A Game of Thrones · Local Book Reader", True),
+        ("127.0.0.1:47231/", False),
+        ("Local Book Reader Fan Club", False),
+        ("Local Book Reader - Notepad", False),
+    ],
+)
+def test_the_readers_window_is_known_by_its_title(title, ours):
+    assert is_reader_title(title) is ours
 
-        assert run(port_config, windows, home=tmp_path) == 1
+
+def test_a_window_slow_to_appear_is_waited_for_before_the_server_is_stopped(settings, port, our_server):
+    windows = FakeWindows(start_server=our_server)
+    windows.window_appears_after = 5  # Edge handed it on, and it's still loading
+    up_meanwhile = []
+
+    def sleep(_):
+        up_meanwhile.append(is_listening(port))
+        time.sleep(0.01)
+
+    assert run(windows, settings, sleep=sleep) == 0
+
+    assert up_meanwhile[-6:] == [True] * 6  # while it appeared, and while it was open
+    assert stops_soon(port)
+
+
+def test_a_window_that_never_appears_is_reported_and_the_server_stopped(settings, port, our_server):
+    windows = FakeWindows(start_server=our_server)
+    windows.window_appears_after = 10**6
+
+    assert run(windows, settings) == 1
+
+    assert "window didn't open" in windows.errors[0]
+    assert stops_soon(port)
+
+
+def test_a_foreign_process_on_the_port_is_reported_and_nothing_starts(settings, port):
+    with foreign_server(port):
+        windows = FakeWindows()
+
+        assert run(windows, settings) == 1
 
     [message] = windows.errors
-    assert f"port {port_config.port}" in message
-    assert str(tmp_path / "config.toml") in message
+    assert f"port {port}" in message
+    assert str(settings) in message
     assert windows.calls == []
 
 
-def test_a_server_that_fails_to_start_is_reported_with_its_log(port_config, tmp_path):
+def test_a_port_that_takes_connections_but_never_answers_is_not_called_another_program(settings, port):
+    with socket.socket() as silent:  # e.g. our own server, stuck
+        silent.bind(("127.0.0.1", port))
+        silent.listen()
+        windows = FakeWindows()
+
+        assert run(windows, settings) == 1
+
+    [message] = windows.errors
+    assert "not answering" in message
+    assert "Another program" not in message
+    assert windows.calls == []
+
+
+def test_a_server_that_fails_to_start_is_reported_with_its_log(settings):
     class Exited:
         def poll(self):
             return 1
 
     windows = FakeWindows(start_server=Exited)
 
-    assert run(port_config, windows, home=tmp_path, sleep=lambda _: None) == 1
+    assert run(windows, settings) == 1
 
     [message] = windows.errors
-    assert str(tmp_path / "server.log") in message
+    assert str(settings.parent / "server.log") in message
     assert windows.called("start_edge") == []
 
 
-def test_without_edge_it_says_so_and_stops_the_server(library, port_config, our_server, tmp_path):
+def test_without_edge_it_says_so_and_stops_the_server(settings, port, our_server):
     windows = FakeWindows(start_server=our_server, edge=None)
 
-    assert run(port_config, windows, home=tmp_path) == 1
+    assert run(windows, settings) == 1
 
     assert "Edge" in windows.errors[0]
-    assert stops_soon(port_config.port)
-
-
-def test_the_server_is_stopped_only_once_the_window_has_gone(library, port_config, our_server, tmp_path):
-    windows = FakeWindows(start_server=our_server)
-    windows.window_lingers = 3  # Edge's process ended, but it handed the window on
-    up_while_lingering = []
-
-    def sleep(_):
-        up_while_lingering.append(is_listening(port_config.port))
-
-    assert run(port_config, windows, home=tmp_path, sleep=sleep) == 0
-
-    assert up_while_lingering[-3:] == [True, True, True]
-    assert stops_soon(port_config.port)
+    assert stops_soon(port)
 
 
 def test_settings_that_cannot_be_read_are_reported(tmp_path):
-    windows = FakeWindows(start_server=None)
+    windows = FakeWindows()
 
-    assert launch(windows, config_path=tmp_path / "config.toml") == 1
+    assert run(windows, tmp_path / "config.toml") == 1
 
     assert str(tmp_path / "config.toml") in windows.errors[0]
+
+
+def test_settings_of_the_wrong_kind_are_reported(settings):
+    settings.write_text(settings.read_text() + "excluded_folders = 5\n")
+    windows = FakeWindows()
+
+    assert run(windows, settings) == 1
+
+    assert str(settings) in windows.errors[0]
+
+
+def test_anything_unexpected_is_reported_and_its_details_kept(settings):
+    def broken():
+        raise OSError("python.exe is missing")
+
+    windows = FakeWindows(start_server=broken)
+
+    assert run(windows, settings) == 1
+
+    [message] = windows.errors
+    assert "python.exe is missing" in message
+    log = settings.parent / "launcher.log"
+    assert str(log) in message
+    assert "Traceback" in log.read_text()
 
 
 def free_port() -> int:
