@@ -27,6 +27,36 @@ def config(library: SampleLibrary) -> Config:
     return Config(library_root=library.root)
 
 
+@pytest.fixture
+def config_file(tmp_path_factory: pytest.TempPathFactory, config: Config) -> Path:
+    """The settings file the app is told it was started from, saying what `config` does.
+    (Not in tmp_path, which some tests need to see left empty.)"""
+    path = tmp_path_factory.mktemp("LocalBookReader") / "config.toml"
+    folders = ", ".join(f"'{folder}'" for folder in config.excluded_folders)
+    path.write_text(
+        f"library_root = '{config.library_root}'\nexcluded_folders = [{folders}]\nport = {config.port}\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+class FakeFolderPicker:
+    """The native folder picker in tests: answers with `chosen` (None: cancelled)."""
+
+    def __init__(self) -> None:
+        self.chosen: Path | None = None
+        self.opened = 0
+
+    def choose_folder(self) -> Path | None:
+        self.opened += 1
+        return self.chosen
+
+
+@pytest.fixture
+def folder_picker() -> FakeFolderPicker:
+    return FakeFolderPicker()
+
+
 class FakeClock:
     """The app's clock in tests: time moves only when the test says so."""
 
@@ -59,13 +89,18 @@ class FakeTimer:
 
 
 @pytest.fixture
-def start_app(config: Config) -> Iterator[Callable[..., TestClient]]:
-    """Start the app in process against the sample Library. Build the Library first:
-    a scan starts when the app starts, and by default this waits for it to finish."""
+def start_app(config: Config, config_file: Path) -> Iterator[Callable[..., TestClient]]:
+    """Start the app in process against the sample Library, as if from `config_file`.
+    Build the Library first: a scan starts when the app starts, and by default this waits
+    for it to finish."""
     clients: list[TestClient] = []
 
-    def start(clock: "FakeClock | None" = None, wait_for_scan: bool = True) -> TestClient:
-        client = TestClient(create_app(config, clock=clock) if clock else create_app(config), base_url=LOCAL)
+    def start(
+        clock: "FakeClock | None" = None, wait_for_scan: bool = True, folder_picker: "FakeFolderPicker | None" = None
+    ) -> TestClient:
+        options = {"clock": clock} if clock else {}
+        app = create_app(config, config_path=config_file, folder_picker=folder_picker, **options)
+        client = TestClient(app, base_url=LOCAL)
         client.__enter__()
         clients.append(client)
         if wait_for_scan:

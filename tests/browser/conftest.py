@@ -5,6 +5,7 @@ import threading
 import time
 import urllib.request
 from collections.abc import Callable, Iterator
+from pathlib import Path
 
 import pytest
 import uvicorn
@@ -15,20 +16,26 @@ from reader.server import build_server
 
 
 @pytest.fixture
-def serve(config: Config) -> Iterator[Callable[[], str]]:
+def serve(config: Config, config_file: Path) -> Iterator[Callable[..., str]]:
     """Run the real server (as `python -m reader` does, on a free port) against the sample
-    Library and return its base URL.
+    Library, as if from `config_file`, and return its base URL.
     Build the Library first: a scan starts when the server starts, and by default this
     waits for it to finish."""
     if not (WEB / "pdfjs" / "web" / "viewer.html").is_file():
         pytest.fail("PDF.js is missing: run `python scripts/fetch_pdfjs.py` first.")
     running: list[tuple[uvicorn.Server, threading.Thread]] = []
 
-    def start(clock=None, heartbeat_clock=None, wait_for_scan: bool = True) -> str:
+    def start(clock=None, heartbeat_clock=None, wait_for_scan: bool = True, folder_picker=None) -> str:
         port = _free_port()
         server_config = dataclasses.replace(config, port=port)
         clocks = {"clock": clock, "heartbeat_clock": heartbeat_clock}
-        server = build_server(server_config, log_level="warning", **{k: v for k, v in clocks.items() if v})
+        server = build_server(
+            server_config,
+            log_level="warning",
+            config_path=config_file,
+            folder_picker=folder_picker,
+            **{k: v for k, v in clocks.items() if v},
+        )
         thread = threading.Thread(target=server.run, daemon=True)
         thread.start()
         deadline = time.monotonic() + 10

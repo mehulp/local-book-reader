@@ -31,6 +31,7 @@
         <button type="button" id="duplicates" class="rescan">Duplicates</button>
         <button type="button" id="moved-books" class="rescan">Moved Books</button>
         <button type="button" id="rescan" class="rescan">Rescan</button>
+        <button type="button" id="settings" class="rescan">Settings</button>
       </div>
       <div id="move-notice" class="move-notice" role="status" hidden>
         <span id="move-notice-text"></span>
@@ -62,6 +63,7 @@
       <h2 id="library-missing-heading">Library drive not found</h2>
       <p id="library-advice"></p>
       <button type="button" id="library-retry" class="retry">Retry</button>
+      <button type="button" id="library-choose" class="retry">Choose another folder…</button>
       <p id="library-retry-status" class="retry-status"></p>
     </section>
     <section id="server-stopped" class="notice" role="alert" aria-labelledby="server-stopped-heading" hidden>
@@ -116,6 +118,23 @@
     <p id="moved-error" class="move-error" role="alert"></p>
     <div class="dialog-buttons">
       <button type="button" id="moved-close" class="rescan">Close</button>
+    </div>
+  </dialog>
+  <dialog id="settings-dialog" class="move-dialog settings-dialog" aria-labelledby="settings-heading">
+    <h2 id="settings-heading">Settings</h2>
+    <p>In use: <span id="library-root-in-use" class="library-root"></span></p>
+    <p id="library-root-pending" class="library-root-pending" hidden></p>
+    <label for="library-root-path" class="field-label">Library folder</label>
+    <div class="folder-row">
+      <input id="library-root-path" type="text" autocomplete="off" spellcheck="false"
+             placeholder="Paste the folder's path">
+      <button type="button" id="library-root-browse" class="rescan" hidden>Browse…</button>
+    </div>
+    <p id="library-root-problem" class="move-error" role="alert"></p>
+    <p id="library-root-warning" class="library-root-warning" role="status"></p>
+    <div class="dialog-buttons">
+      <button type="button" id="settings-close" class="rescan">Close</button>
+      <button type="button" id="library-root-save" class="rescan" disabled>Save</button>
     </div>
   </dialog>
   <script type="module" src="/static/app.js"></script>
