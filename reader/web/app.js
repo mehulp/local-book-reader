@@ -4,6 +4,7 @@ import { libraryAvailable, reopenWhenBack, watchServer } from "./server-watch.js
 import { createReaderTabs, fetchTabSet } from "./reader-tabs.js";
 import { createMoves } from "./moves.js";
 import { createDuplicates } from "./duplicates.js";
+import { createShelfList } from "./shelf-list.js";
 
 const shelfSection = document.getElementById("shelf");
 const shelfStatus = document.getElementById("shelf-status");
@@ -11,6 +12,9 @@ const shelfCount = document.getElementById("shelf-count");
 const categoryFilter = document.getElementById("category-filter");
 const searchBox = document.getElementById("shelf-search");
 const bookList = document.getElementById("books");
+const bookTable = document.getElementById("book-table");
+const viewButtons = { cards: document.getElementById("view-cards"), list: document.getElementById("view-list") };
+const VIEW_KEY = "local-book-reader.shelf-view"; // the chosen view, in the Edge profile (#26)
 const continueSection = document.getElementById("continue-reading");
 const continueList = document.getElementById("continue-books");
 const deleteBookButton = document.getElementById("delete-book");
@@ -63,6 +67,38 @@ const moves = createMoves({
 });
 const duplicates = createDuplicates({ moves, openBook: (book) => readerTabs.open(book) });
 deleteBookButton.addEventListener("click", () => activeBook && moves.askToDelete(activeBook));
+
+// Cards or a list: a display preference, so kept in the browser, not the Reader State.
+const shelfList = createShelfList({
+  table: bookTable,
+  onOpen: (book) => readerTabs.open(book),
+  onDelete: (book) => moves.askToDelete(book),
+});
+for (const [view, button] of Object.entries(viewButtons)) {
+  button.addEventListener("click", () => {
+    showView(view);
+    try {
+      localStorage.setItem(VIEW_KEY, view);
+    } catch {
+      // storage turned off: the view lasts as long as the page
+    }
+  });
+}
+showView(savedView());
+
+function savedView() {
+  try {
+    return localStorage.getItem(VIEW_KEY) === "list" ? "list" : "cards";
+  } catch {
+    return "cards";
+  }
+}
+
+function showView(view) {
+  bookList.hidden = view !== "cards";
+  bookTable.hidden = view !== "list";
+  for (const [name, button] of Object.entries(viewButtons)) button.setAttribute("aria-pressed", String(name === view));
+}
 // Closing or hiding the window must not lose the last few seconds of reading. Hiding
 // saves by fetch, so a refresh of Continue Reading on coming back can wait for it;
 // closing uses a beacon, the surest way out of a page that is going away.
@@ -181,6 +217,7 @@ function placeIn(entry) {
 function renderShelf({ books, total }, { category, search }) {
   const narrowed = Boolean(category || search);
   bookList.replaceChildren(...books.map(bookCard));
+  shelfList.render(books);
   shelfCount.textContent = narrowed ? `${books.length} of ${booksText(total)}` : booksText(total);
   shelfCount.hidden = total === 0;
   shelfSection.classList.toggle("narrowed", narrowed);

@@ -22,6 +22,10 @@
           </select>
           <input id="shelf-search" type="search" aria-label="Search the Shelf"
                  placeholder="Search by title, author or folder" autocomplete="off">
+          <div class="view-switch" role="group" aria-label="Shelf view">
+            <button type="button" id="view-cards" aria-pressed="true">Cards</button>
+            <button type="button" id="view-list" aria-pressed="false">List</button>
+          </div>
         </div>
         <span id="scan-status" class="scan-status"></span>
         <button type="button" id="duplicates" class="rescan">Duplicates</button>
@@ -40,6 +44,19 @@
       <p id="shelf-count" class="shelf-count" hidden></p>
       <p id="shelf-status" role="status"></p>
       <ul id="books" class="books"></ul>
+      <table id="book-table" class="book-table" aria-label="Shelf" hidden>
+        <thead>
+          <tr>
+            <th scope="col" class="list-cover-column">Cover</th>
+            <th scope="col" data-sort="title"><button type="button">Title</button><span class="sort-arrow" aria-hidden="true"></span></th>
+            <th scope="col" data-sort="author"><button type="button">Author</button><span class="sort-arrow" aria-hidden="true"></span></th>
+            <th scope="col">Category</th>
+            <th scope="col" data-sort="pages"><button type="button">Pages</button><span class="sort-arrow" aria-hidden="true"></span></th>
+            <th scope="col" aria-label="Delete"></th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
     </section>
     <section id="library-missing" class="notice" role="alert" aria-labelledby="library-missing-heading" hidden>
       <h2 id="library-missing-heading">Library drive not found</h2>
