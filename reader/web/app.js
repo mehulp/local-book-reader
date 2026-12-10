@@ -4,6 +4,8 @@ import { libraryAvailable, reopenWhenBack, watchServer } from "./server-watch.js
 import { createReaderTabs, fetchTabSet } from "./reader-tabs.js";
 import { createMoves } from "./moves.js";
 import { createDuplicates } from "./duplicates.js";
+import { createShelfList } from "./shelf-list.js";
+import { categoriesText, coverImage, deleteButton, pagesText } from "./book-parts.js";
 
 const shelfSection = document.getElementById("shelf");
 const shelfStatus = document.getElementById("shelf-status");
@@ -11,6 +13,9 @@ const shelfCount = document.getElementById("shelf-count");
 const categoryFilter = document.getElementById("category-filter");
 const searchBox = document.getElementById("shelf-search");
 const bookList = document.getElementById("books");
+const bookTable = document.getElementById("book-table");
+const viewButtons = { cards: document.getElementById("view-cards"), list: document.getElementById("view-list") };
+const VIEW_KEY = "local-book-reader.shelf-view"; // the chosen view, in the Edge profile (#26)
 const continueSection = document.getElementById("continue-reading");
 const continueList = document.getElementById("continue-books");
 const deleteBookButton = document.getElementById("delete-book");
@@ -63,6 +68,38 @@ const moves = createMoves({
 });
 const duplicates = createDuplicates({ moves, openBook: (book) => readerTabs.open(book) });
 deleteBookButton.addEventListener("click", () => activeBook && moves.askToDelete(activeBook));
+
+// Cards or a list: a display preference, so kept in the browser, not the Reader State.
+const shelfList = createShelfList({
+  table: bookTable,
+  onOpen: (book) => readerTabs.open(book),
+  onDelete: (book) => moves.askToDelete(book),
+});
+for (const [view, button] of Object.entries(viewButtons)) {
+  button.addEventListener("click", () => {
+    showView(view);
+    try {
+      localStorage.setItem(VIEW_KEY, view);
+    } catch {
+      // storage turned off: the view lasts as long as the page
+    }
+  });
+}
+showView(savedView());
+
+function savedView() {
+  try {
+    return localStorage.getItem(VIEW_KEY) === "list" ? "list" : "cards";
+  } catch {
+    return "cards";
+  }
+}
+
+function showView(view) {
+  bookList.hidden = view !== "cards";
+  bookTable.hidden = view !== "list";
+  for (const [name, button] of Object.entries(viewButtons)) button.setAttribute("aria-pressed", String(name === view));
+}
 // Closing or hiding the window must not lose the last few seconds of reading. Hiding
 // saves by fetch, so a refresh of Continue Reading on coming back can wait for it;
 // closing uses a beacon, the surest way out of a page that is going away.
@@ -181,6 +218,7 @@ function placeIn(entry) {
 function renderShelf({ books, total }, { category, search }) {
   const narrowed = Boolean(category || search);
   bookList.replaceChildren(...books.map(bookCard));
+  shelfList.render(books);
   shelfCount.textContent = narrowed ? `${books.length} of ${booksText(total)}` : booksText(total);
   shelfCount.hidden = total === 0;
   shelfSection.classList.toggle("narrowed", narrowed);
@@ -225,12 +263,7 @@ async function loadCategories() {
 }
 
 function bookCard(book) {
-  const cover = document.createElement("img");
-  cover.className = "book-cover";
-  cover.src = book.cover_url;
-  cover.alt = ""; // the Title and Author next to it say what it is
-  cover.loading = "lazy";
-
+  const cover = coverImage(book, "book-cover");
   const pages = pagesText(book);
   const details = document.createElement("span");
   details.className = "book-details";
@@ -238,7 +271,7 @@ function bookCard(book) {
     textSpan("book-title", book.title),
     ...(book.author ? [textSpan("book-author", book.author)] : []),
     ...(pages ? [textSpan("book-pages", pages)] : []),
-    textSpan("book-categories", book.categories.join(" · ")),
+    textSpan("book-categories", categoriesText(book)),
   );
 
   const button = document.createElement("button");
@@ -248,12 +281,7 @@ function bookCard(book) {
   button.append(cover, details);
   button.addEventListener("click", () => readerTabs.open(book));
 
-  const remove = document.createElement("button");
-  remove.type = "button";
-  remove.className = "delete-card";
-  remove.textContent = "Delete";
-  remove.setAttribute("aria-label", `Delete ${book.title}`);
-  remove.addEventListener("click", () => moves.askToDelete(book));
+  const remove = deleteButton(book, "delete-card", (chosen) => moves.askToDelete(chosen));
 
   const item = document.createElement("li");
   item.className = "shelf-book";
@@ -268,9 +296,3 @@ function textSpan(className, text) {
   return span;
 }
 
-// Nothing when the page count isn't known yet (the Book couldn't be inspected so far).
-function pagesText(book) {
-  if (book.unreadable) return "Can't be opened";
-  if (book.page_count == null) return null;
-  return book.page_count === 1 ? "1 page" : `${book.page_count} pages`;
-}
