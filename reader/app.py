@@ -23,7 +23,7 @@ from reader.heartbeat import Heartbeat
 from reader.identity import APP_ID, APP_NAME, SHUTDOWN_HEADER
 from reader.library import CANT_OPEN, NOT_FOUND, STOPPING, Library, LibraryUnavailable
 from reader.scans import Scans
-from reader.shelf import categories, narrowed
+from reader.shelf import category_counts, narrowed
 from reader.store import ReaderStateStore, ReaderTabs, StoredBook, StoredPosition
 from reader.titles import book_name
 
@@ -121,17 +121,20 @@ def create_app(
         stop()  # the server finishes this answer, then shuts down cleanly
         return Response(status_code=202)
 
-    # Optionally narrowed to one Category, and to Books matching a search term.
+    # Optionally narrowed to one Category, and to Books matching a search term. The total
+    # is the whole Shelf's, so the page can say "12 of 179 Books".
     @app.get("/api/books")
     def shelf(request: Request, category: str | None = None, search: str | None = None) -> dict:
-        found = narrowed(store_of(request).books_with_files(), category, search)
-        books = [shelf_entry(book) for book in found]
+        everything = store_of(request).books_with_files()
+        books = [shelf_entry(book) for book in narrowed(everything, category, search)]
         books.sort(key=lambda book: (book["title"].casefold(), book["book_id"]))
-        return {"books": books}
+        return {"books": books, "total": len(everything)}
 
     @app.get("/api/categories")
     def shelf_categories(request: Request) -> dict:
-        return {"categories": categories(store_of(request).books_with_files())}
+        books = store_of(request).books_with_files()
+        counted = [{"name": name, "count": count} for name, count in category_counts(books)]
+        return {"categories": counted, "total": len(books)}
 
     @app.get("/api/scan-status")
     def scan_status(request: Request) -> dict:

@@ -23,9 +23,13 @@ def titles(client, **params) -> list[str]:
 
 
 def categories(client) -> list[str]:
+    return [name for name, _ in category_counts(client)]
+
+
+def category_counts(client) -> list[tuple[str, int]]:
     response = client.get("/api/categories")
     assert response.status_code == 200
-    return response.json()["categories"]
+    return [(category["name"], category["count"]) for category in response.json()["categories"]]
 
 
 def test_categories_are_the_top_level_folders(library_of_mixed_books, start_app):

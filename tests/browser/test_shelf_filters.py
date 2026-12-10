@@ -36,7 +36,7 @@ def test_choosing_a_category_and_typing_a_search_narrows_the_shelf(page: Page, l
     search_box(page).fill("ZAIDI")
     expect(shelf_titles(page)).to_have_text(["Black Friday"])
 
-    category_filter(page).select_option("All Categories")
+    category_filter(page).select_option(value="")
     search_box(page).fill("game of thrones")
     expect(shelf_titles(page)).to_have_text(["A Game of Thrones"])
 
@@ -49,7 +49,7 @@ def test_the_category_filter_lists_the_categories(page: Page, library, serve):
     page.goto(serve())
 
     expect(category_filter(page).locator("option")).to_have_text(
-        ["All Categories", "Fiction", "Non-fiction", "Uncategorized"]
+        ["All Categories (5)", "Fiction (2)", "Non-fiction (2)", "Uncategorized (1)"]
     )
 
 
@@ -111,7 +111,7 @@ def test_a_rescan_keeps_the_shelf_narrowed(page: Page, library, serve):
 
     expect(shelf_titles(page)).to_have_text(["A Clash of Kings", "A Game of Thrones"])
     expect(category_filter(page).locator("option")).to_have_text(
-        ["All Categories", "Fiction", "Non-fiction", "Poetry", "Uncategorized"]
+        ["All Categories (7)", "Fiction (3)", "Non-fiction (2)", "Poetry (1)", "Uncategorized (1)"]
     )
 
 
@@ -159,7 +159,7 @@ def test_an_older_list_of_categories_arriving_late_is_ignored(page: Page, librar
     page.goto(base_url)
     expect(shelf_titles(page)).to_have_count(5)
     page.get_by_role("button", name="Rescan", exact=True).click()
-    expect(category_filter(page).locator("option")).to_contain_text(["Poetry"])
+    expect(category_filter(page).locator("option")).to_contain_text(["Poetry (1)"])
     category_filter(page).select_option("Poetry")
 
     route, response = stale[0]
