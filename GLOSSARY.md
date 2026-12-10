@@ -47,7 +47,7 @@ The top-level folder under the **Library Root** that a **Book File** sits in, su
 _Avoid_: genre, collection, tag, shelf, subcategory
 
 **Excluded Folder**:
-A folder under the **Library Root** whose contents are not part of the **Library**, such as "Misc - not books" or the folder holding the **Reader State**.
+A folder under the **Library Root** whose contents are not part of the **Library**, such as "Misc - not books", the folder holding the **Reader State**, or the Deleted and Duplicates folders the reader moves rejected **Book Files** into.
 _Avoid_: ignored folder, hidden folder
 
 **Shelf**:
