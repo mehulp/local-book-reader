@@ -61,6 +61,7 @@ const readerTabs = createReaderTabs({
 const bookmarks = createBookmarks({
   toggle: document.getElementById("bookmarks-toggle"),
   panel: document.getElementById("bookmarks-panel"),
+  deleteDialog: document.getElementById("bookmark-delete-dialog"),
   currentPage: () => readerTabs.currentPage(),
   goToPage: (number) => readerTabs.goToPage(number),
 });

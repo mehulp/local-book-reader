@@ -185,3 +185,66 @@ def test_the_bookmark_form_keeps_its_label_and_hands_focus_back(page: Page, libr
     label.press("Enter")
     expect(bookmark_rows(page)).to_have_text([re.compile("The lama")])
     expect(add).to_be_focused()
+
+
+def test_a_bookmark_keeps_a_multi_line_note_to_edit_later(page: Page, library, serve):
+    library.pdf("Fiction/Kim.pdf", pages=10, text="Kim")
+    saves = record_saves(page)
+    page.goto(serve())
+    open_book(page, "Kim")
+    open_panel(page)
+    scroll_to(page, 4, 0)
+    wait_for_save(page, saves, lambda save: save["locator"]["value"] == 4)
+
+    panel(page).get_by_role("button", name="Bookmark this page").click()
+    panel(page).get_by_role("textbox", name="Label").fill("The lama")
+    panel(page).get_by_role("textbox", name="Note").fill("He seeks the River of the Arrow.\nKim goes with him.")
+    panel(page).get_by_role("button", name="Save").click()
+    expect(bookmark_rows(page)).to_have_text([re.compile(r"p\. 4\s*The lama\s*He seeks the River of the Arrow\.")])
+    expect(bookmark_rows(page)).not_to_contain_text("Kim goes with him")
+
+    page.reload()
+    open_book(page, "Kim")
+    open_panel(page)
+    panel(page).get_by_role("button", name="Edit The lama").click()
+    note = panel(page).get_by_role("textbox", name="Note")
+    expect(note).to_have_value("He seeks the River of the Arrow.\nKim goes with him.")
+    expect(note).to_be_focused()
+    panel(page).get_by_role("textbox", name="Label").fill("The River")
+    note.fill("Found at last.")
+    panel(page).get_by_role("button", name="Save").click()
+
+    expect(bookmark_rows(page)).to_have_text([re.compile(r"p\. 4\s*The River\s*Found at last\.")])
+    expect(panel(page).get_by_role("button", name="Edit The River")).to_be_focused()
+
+
+def test_a_bare_bookmark_is_deleted_at_once_and_one_with_a_note_asks_first(page: Page, library, serve):
+    library.pdf("Fiction/Kim.pdf", pages=10)
+    base_url = serve()
+    bookmark(page, base_url, "Kim", 2, "Bare")
+    kim = page.request.get(f"{base_url}/api/books").json()["books"][0]
+    body = {"format": "pdf", "locator": {"type": "page", "value": 7}, "label": "The lama", "note": "Keep this"}
+    assert page.request.post(f"{base_url}/api/books/{kim['book_id']}/bookmarks", data=body).ok
+    page.goto(base_url)
+    open_book(page, "Kim")
+    open_panel(page)
+    expect(bookmark_rows(page)).to_have_count(2)
+
+    panel(page).get_by_role("button", name="Delete Bare").click()
+    expect(bookmark_rows(page)).to_have_text([re.compile("The lama")])
+
+    panel(page).get_by_role("button", name="Delete The lama").click()
+    confirm = page.get_by_role("dialog", name="Delete this Bookmark?")
+    expect(confirm).to_contain_text("Keep this")
+    confirm.get_by_role("button", name="Cancel").click()
+    expect(confirm).to_be_hidden()
+    page.reload()
+    open_book(page, "Kim")
+    open_panel(page)
+    expect(bookmark_rows(page)).to_have_text([re.compile("The lama")])
+
+    panel(page).get_by_role("button", name="Delete The lama").click()
+    confirm.get_by_role("button", name="Delete").click()
+    expect(bookmark_rows(page)).to_have_count(0)
+    expect(panel(page)).to_contain_text("No Bookmarks yet.")
+    expect(panel(page).get_by_role("button", name="Bookmark this page")).to_be_focused()

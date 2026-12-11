@@ -89,8 +89,12 @@ The **Reading Status** of a **Book** the reader has marked as read. It stays unt
 _Avoid_: done, completed (the **Shelf** labels a **Finished** **Book** "Read", as the reader's old `Read` folders did)
 
 **Bookmark**:
-A page in a **Book** that the reader has saved, with a short label (by default "Page N"), to jump back to from the **Reader Tab**. Its address is a **Locator**, like a **Reading Position**'s, and it belongs to the **Book**, so it survives moves, renames and a **Missing Book**.
+A page in a **Book** that the reader has saved, with a short label (by default "Page N") and maybe a **Note**, to jump back to from the **Reader Tab**. Its address is a **Locator**, like a **Reading Position**'s, and it belongs to the **Book**, so it survives moves, renames and a **Missing Book**.
 _Avoid_: favourite, pin, marker
+
+**Note**:
+The plain text on a **Bookmark**: what struck the reader on that page, as long as they need (up to 20,000 characters), with no formatting. It is optional, not a separate kind of thing: a **Bookmark** without one has an empty **Note**. Deleting a **Bookmark** deletes its **Note**, so the reader is asked first.
+_Avoid_: annotation, comment, highlight
 
 **Reader Tab**:
 One **Book** open inside the reader window. A **Book** is open in at most one **Reader Tab**, and the set of open **Reader Tabs** comes back on the next launch.
