@@ -8,6 +8,8 @@
 //    (window hidden or closing, Book closed).
 // 4. Once the viewer has been open a minute, the next flush goes out even if nothing
 //    moved: a save that late tells the server the Book is started (see positions.py).
+// 5. Asking for the page being read, or jumping to a page (a Bookmark, #38), waits for
+//    the restore too; a jump is then saved like any other move.
 
 import { stamped } from "./writer.js";
 
@@ -43,6 +45,10 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
   let timer = null;
   const openedAt = Date.now();
   let sentAfterAMinute = false;
+  let markRestored;
+  const restored = new Promise((resolve) => {
+    markRestored = resolve;
+  });
 
   app.initializedPromise.then(() => {
     app.eventBus.on("documentinit", restoreThenWatch, { once: true });
@@ -60,6 +66,11 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
     if (position) restore(app.pdfViewer, number, position);
     lastKnown = measure(app.pdfViewer);
     app.eventBus.on("updateviewarea", onViewChanged);
+    markRestored();
+  }
+
+  function current() {
+    return !stopped && app.pdfDocument === book;
   }
 
   function onViewChanged() {
@@ -104,6 +115,23 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
   }
 
   return {
+    // The page being read, once the saved place is restored; null if the viewer has gone.
+    async currentPage() {
+      await restored;
+      if (!current()) return null;
+      return (measure(app.pdfViewer) ?? lastKnown)?.locator.value ?? null;
+    },
+    // Show the top of the page at the current zoom, once the saved place is restored,
+    // so the restore can't land after it (or a page-1 view be saved meanwhile).
+    async goToPage(number) {
+      await restored;
+      if (!current()) return;
+      const target = clampPage(app.pdfViewer, number);
+      await loadPage(app, target);
+      if (!current()) return;
+      const page = app.pdfViewer.getPageView(target - 1).div;
+      app.pdfViewer.container.scrollTop += pageTop(app.pdfViewer, page);
+    },
     // The window is going away: send the latest position now, by beacon.
     flush() {
       send({ closing: true });

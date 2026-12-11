@@ -97,6 +97,21 @@ MIGRATIONS = [
         marked_at TEXT NOT NULL
     );
     """,
+    # A typed Locator, as a Reading Position's (ADR 0005). The Note is for #39.
+    """
+    CREATE TABLE bookmarks (
+        bookmark_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+        book_id       TEXT NOT NULL REFERENCES books (book_id),
+        format        TEXT NOT NULL,
+        locator_type  TEXT NOT NULL,
+        locator_value TEXT NOT NULL,
+        label         TEXT NOT NULL,
+        note          TEXT NOT NULL DEFAULT '',
+        created_at    TEXT NOT NULL,
+        updated_at    TEXT NOT NULL
+    );
+    CREATE INDEX bookmarks_by_book ON bookmarks (book_id);
+    """,
 ]
 
 _ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
@@ -147,6 +162,19 @@ class StoredPosition:
     writer: str  # one page load of the reader
     sequence: int  # that writer's saves, in the order it made them
     started: bool = False  # sticky: the Book has really been read, not just glanced at
+
+
+@dataclass(frozen=True)
+class StoredBookmark:
+    """A page saved in a Book, with a label: a typed Locator, never a bare page (ADR 0005)."""
+
+    bookmark_id: int
+    format: str
+    locator_type: str
+    locator_value: str
+    label: str
+    created_at: str  # ISO 8601, UTC
+    updated_at: str
 
 
 @dataclass(frozen=True)
@@ -206,8 +234,8 @@ class ReaderStateStore:
         deleted: a Book that loses all its files stays known.
 
         For each (old, new) pair in `carry_overs`, the new Book gets a copy of the old
-        one's Reading Position and Finished mark, and takes over its Reader Tab, unless it
-        has its own. The old Book, now Missing, keeps them in case its content comes back.
+        one's Reading Position, Finished mark and Bookmarks, and takes over its Reader Tab,
+        unless it has its own. The old Book, now Missing, keeps them in case its content comes back.
 
         Then each Book in `seed_finished` (one in a Read Folder) is seeded (see
         _seed_finished), after the carry-overs, so a mark just carried over counts as its
@@ -236,6 +264,14 @@ class ReaderStateStore:
                     "INSERT OR IGNORE INTO finished_marks (book_id, state, marked_by, marked_at)"
                     " SELECT ?, state, marked_by, marked_at FROM finished_marks WHERE book_id = ?",
                     (new, old),
+                )
+                self._db.execute(
+                    "INSERT INTO bookmarks (book_id, format, locator_type, locator_value, label, note,"
+                    " created_at, updated_at)"
+                    " SELECT ?, format, locator_type, locator_value, label, note, created_at, updated_at"
+                    " FROM bookmarks WHERE book_id = ?"
+                    " AND NOT EXISTS (SELECT 1 FROM bookmarks WHERE book_id = ?) ORDER BY bookmark_id",
+                    (new, old, new),
                 )
                 self._db.execute(
                     "INSERT OR REPLACE INTO carried_over (old_book_id, new_book_id) VALUES (?, ?)", (old, new)
@@ -403,6 +439,34 @@ class ReaderStateStore:
                 "SELECT 1 FROM reading_positions WHERE book_id = ? AND started = 1", (book_id,)
             ).fetchone()
         return reading_status(bool(finished), bool(started))
+
+    def add_bookmark(
+        self, book_id: str, format: str, locator_type: str, locator_value: str, label: str, now: str
+    ) -> StoredBookmark:
+        """Bookmark a page of the Book that stands for this one now (see current_book_id),
+        in one step with finding it, as a Reading Position save does."""
+        with self._lock, self._db:
+            book_id = self.current_book_id(book_id)
+            bookmark_id = self._db.execute(
+                "INSERT INTO bookmarks (book_id, format, locator_type, locator_value, label, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (book_id, format, locator_type, locator_value, label, now, now),
+            ).lastrowid
+        return StoredBookmark(bookmark_id, format, locator_type, locator_value, label, now, now)
+
+    def bookmarks(self, book_id: str) -> list[StoredBookmark]:
+        """The Bookmarks of the Book that stands for this one now, by page, then in the
+        order they were made."""
+        with self._lock:
+            book_id = self.current_book_id(book_id)
+            rows = self._db.execute(
+                "SELECT bookmark_id, format, locator_type, locator_value, label, created_at, updated_at"
+                " FROM bookmarks WHERE book_id = ?"
+                " ORDER BY CASE locator_type WHEN 'page' THEN CAST(locator_value AS INTEGER) END,"
+                " created_at, bookmark_id",
+                (book_id,),
+            ).fetchall()
+        return [StoredBookmark(*row) for row in rows]
 
     def started_books(self, limit: int) -> list[str]:
         """Started Books that are on the Shelf (they have a Book File) and not Finished,

@@ -290,7 +290,7 @@ main { flex: 1; min-height: 0; position: relative; }
 .continue-item { position: relative; }
 .finish-continue { position: absolute; top: 4px; right: 4px; }
 
-.finished-book, .delete-book {
+.bookmarks-toggle, .finished-book, .delete-book {
   margin: 0 0 6px 8px;
   font: inherit;
   font-size: 13px;
@@ -301,7 +301,9 @@ main { flex: 1; min-height: 0; position: relative; }
   color: var(--ink);
   cursor: pointer;
 }
-.finished-book { margin-left: auto; }
+/* The first of them shown is pushed to the right. */
+.bookmarks-toggle, .bookmarks-toggle[hidden] + .finished-book { margin-left: auto; }
+.bookmarks-toggle:hover { color: var(--accent); border-color: var(--accent); }
 .finished-book[hidden], .delete-book[hidden] { display: none; }
 .finished-book:hover { color: var(--accent); border-color: var(--accent); }
 .delete-book:hover { color: #b3261e; border-color: #b3261e; }
@@ -392,3 +394,40 @@ main { flex: 1; min-height: 0; position: relative; }
 .list-pages { white-space: nowrap; }
 .book-table .unreadable-book .list-pages { color: #b35900; }
 .book-table:has(tbody:empty) { display: none; } /* "No Books match." says it all */
+
+/* Bookmarks (#38): a panel beside the viewer, in our page, not in PDF.js. The viewers
+   give up its width only while it is open. */
+.bookmarks-open #viewers { right: 300px; }
+.bookmarks-panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 300px;
+  overflow: auto;
+  padding: 12px;
+  border-left: 1px solid var(--line);
+  background: white;
+}
+.bookmarks-panel[hidden], .bookmark-form[hidden], #bookmark-page[hidden], #bookmarks-empty[hidden] { display: none; }
+.panel-heading { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
+.bookmark-form input { width: 100%; font: inherit; padding: 4px 6px; margin: 4px 0 8px; }
+.bookmark-list { list-style: none; margin: 12px 0 0; padding: 0; }
+.bookmark-jump {
+  width: 100%;
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  text-align: left;
+  font: inherit;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+}
+.bookmark-jump:hover, .bookmark-jump:focus-visible { background: var(--surface); }
+.bookmark-page { flex: none; color: var(--muted); font-size: 12px; min-width: 3.5em; }
+.bookmark-label { overflow-wrap: anywhere; }
+.bookmarks-toggle[hidden] { display: none; }
+.bookmarks-toggle[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }

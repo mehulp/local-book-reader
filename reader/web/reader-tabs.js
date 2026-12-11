@@ -35,6 +35,7 @@ export function createReaderTabs({
     if (!tab) return;
     tab.keeper?.stop(); // the viewer reloaded in its iframe: flush what the old one had
     tab.keeper = keepReadingPosition(viewerWindow, tab.book.position_url);
+    tab.keeperMade();
   });
   shelfTab.addEventListener("click", () => {
     // Already on the Shelf: nothing changes, so nothing to save. This also keeps a click
@@ -80,6 +81,27 @@ export function createReaderTabs({
   // Send every live viewer's latest Reading Position now; see savesSettled().
   function saveAll() {
     for (const tab of tabs) tab.keeper?.save();
+  }
+
+  // The page the active tab's Book is on, once its viewer has restored its place; null on
+  // the Shelf, for an Unreadable Book, or if the viewer has gone.
+  async function currentPage() {
+    const keeper = await keeperOf(active);
+    return keeper ? keeper.currentPage() : null;
+  }
+
+  // Jump the active tab's viewer to a page (a Bookmark), once it has restored its place.
+  async function goToPage(number) {
+    const keeper = await keeperOf(active);
+    await keeper?.goToPage(number);
+  }
+
+  // A tab's viewer is made a moment after its iframe: wait for it.
+  async function keeperOf(tab) {
+    if (!tab?.iframe) return null;
+    const iframe = tab.iframe;
+    await tab.keeperReady;
+    return tab.iframe === iframe ? tab.keeper : null;
   }
 
   function tabFor(bookId) {
@@ -146,6 +168,9 @@ export function createReaderTabs({
   }
 
   function loadViewer(tab) {
+    tab.keeperReady = new Promise((resolve) => {
+      tab.keeperMade = resolve;
+    });
     const iframe = document.createElement("iframe");
     iframe.className = "viewer";
     iframe.title = `${tab.book.title}: viewer`;
@@ -176,7 +201,7 @@ export function createReaderTabs({
       .catch(() => {}); // the next change saves the whole set again
   }
 
-  return { open, restore, close, showShelf, flushAll, saveAll };
+  return { open, restore, close, showShelf, flushAll, saveAll, currentPage, goToPage };
 }
 
 // The saved tab set, or null if it couldn't be read: then no tabs are restored, and the
