@@ -8,6 +8,9 @@ Uncategorized for a file directly in the Library Root.
 A file replaced in place, with new content at the same relative path, hands its
 Reading Position on to the new Book (ADR 0001): see `carry_overs`.
 
+A Book with a Book File in a Read Folder starts out Finished, unless the reader has
+marked or unmarked it already (#37): see `in_read_folder`.
+
 A file's Book ID is cached against its relative path, size and mtime (ADR 0001), so
 only new or changed files are read. A file still being written is left alone until a
 later scan: one written to in the last 30 s, one dated as Robocopy dates a copy still
@@ -27,7 +30,7 @@ import dataclasses
 import logging
 import os
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -35,10 +38,12 @@ from reader.config import MOVED_OUT_FOLDERS, Config
 from reader.covers import Covers
 from reader.fingerprint import book_id
 from reader.inspection import UnreadablePdf, inspect_pdf
+from reader.positions import timestamp
 from reader.scans import Progress
 from reader.store import BookFileRecord, ReaderStateStore, StoredBook, path_key
 
 UNCATEGORIZED = "Uncategorized"
+READ_FOLDER_NAME = "read"  # casefolded: a folder named Read, in any case, at any depth
 PROGRESS_EVERY = 100  # Books between progress lines while inspecting
 SETTLE_NS = 30 * 10**9  # a file written to more recently than this may be incomplete
 # Robocopy dates a file it is still copying 1980-01-01, and preallocates its full size,
@@ -48,7 +53,10 @@ UNFINISHED_COPY_BEFORE_NS = int(datetime(1980, 1, 2, tzinfo=UTC).timestamp()) * 
 log = logging.getLogger(__name__)
 
 
-def scan(config: Config, store: ReaderStateStore, covers: Covers, progress: Progress) -> None:
+def scan(
+    config: Config, store: ReaderStateStore, covers: Covers, progress: Progress, clock: Callable[[], datetime]
+) -> None:
+    """`clock` gives the time a Book seeded Finished is recorded as marked."""
     excluded = {_normalise(folder) for folder in (*config.excluded_folders, *MOVED_OUT_FOLDERS)}
     before = store.book_files()
     known_at = {path_key(rel_path): record for rel_path, record in before.items()}
@@ -83,7 +91,10 @@ def scan(config: Config, store: ReaderStateStore, covers: Covers, progress: Prog
         log.info("Left %d files still being written for the next scan", unsettled)
 
     store.replace_book_files(
-        records, carry_overs({rel_path: record.book_id for rel_path, record in before.items()}, records)
+        records,
+        carry_overs({rel_path: record.book_id for rel_path, record in before.items()}, records),
+        seed_finished={record.book_id for record in records if in_read_folder(record.rel_path)},
+        now=timestamp(clock()),
     )
     progress.shelf_changed()
     _inspect_new_books(config, store, covers, progress, checked)
@@ -183,6 +194,14 @@ def carry_overs(before: dict[str, str], now: list[BookFileRecord]) -> list[tuple
         ):
             pairs.append((old, record.book_id))
     return pairs
+
+
+def in_read_folder(rel_path: str) -> bool:
+    """Whether the Book File sits in a Read Folder: one of its folders is named Read, in
+    any case (`Fiction/Read/Kim.pdf`, `Fiction/Some Series/READ/Kim.pdf`), not merely a
+    name containing it (`Reader's Digest`)."""
+    *folders, _ = rel_path.split("/")
+    return any(folder.casefold() == READ_FOLDER_NAME for folder in folders)
 
 
 def category_of(rel_path: str) -> str:

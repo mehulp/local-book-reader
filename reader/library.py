@@ -81,7 +81,7 @@ class Library:
                 store.close()
             return None
         log.info("Opened the Library at %s", self._config.library_root)
-        return store, covers, Scans(lambda progress: scan(self._config, store, covers, progress))
+        return store, covers, Scans(lambda progress: scan(self._config, store, covers, progress, self._clock))
 
     @property
     def store(self) -> ReaderStateStore:

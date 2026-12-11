@@ -50,6 +50,10 @@ _Avoid_: genre, collection, tag, shelf, subcategory
 A folder under the **Library Root** whose contents are not part of the **Library**, such as "Misc - not books", the folder holding the **Reader State**, or the Deleted and Duplicates folders the reader moves rejected **Book Files** into.
 _Avoid_: ignored folder, hidden folder
 
+**Read Folder**:
+A folder named Read, in any case and at any depth under the **Library Root**, such as `Fiction/Read`. A **Book** with a **Book File** in one starts out **Finished** (it is *seeded*), unless the reader has already marked or unmarked it. A Read Folder is still part of the **Library**, and a top-level one is still a **Category**.
+_Avoid_: finished folder, done folder
+
 **Shelf**:
 The browsable view of every **Book** in the **Library** that is not a **Missing Book**. It can be filtered by **Category** and by **Reading Status**, and searched by **Title**, **Author** and folder.
 _Avoid_: home, grid, library view

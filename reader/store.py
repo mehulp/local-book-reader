@@ -7,7 +7,7 @@ case-insensitively (Windows file names are), so a case-only rename is not a move
 import sqlite3
 import string
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 import dataclasses
 from dataclasses import dataclass
 from pathlib import Path
@@ -196,14 +196,22 @@ class ReaderStateStore:
         return {row[0]: BookFileRecord(*row) for row in rows}
 
     def replace_book_files(
-        self, files: list[BookFileRecord], carry_overs: Sequence[tuple[str, str]] = ()
+        self,
+        files: list[BookFileRecord],
+        carry_overs: Sequence[tuple[str, str]],
+        seed_finished: Collection[str],
+        now: str,
     ) -> None:
         """Record exactly these Book Files as what is on disk now. Books are never
         deleted: a Book that loses all its files stays known.
 
         For each (old, new) pair in `carry_overs`, the new Book gets a copy of the old
         one's Reading Position and Finished mark, and takes over its Reader Tab, unless it
-        has its own. The old Book, now Missing, keeps them in case its content comes back."""
+        has its own. The old Book, now Missing, keeps them in case its content comes back.
+
+        Then each Book in `seed_finished` (one in a Read Folder) is seeded (see
+        _seed_finished), after the carry-overs, so a mark just carried over counts as its
+        own. All in one step, so the Shelf never shows such a Book without its mark."""
         with self._lock, self._db:
             self._db.execute("DELETE FROM book_files")
             self._db.executemany(
@@ -238,6 +246,17 @@ class ReaderStateStore:
                     " AND ? NOT IN (SELECT book_id FROM reader_tabs)",
                     (new, old, old),
                 )
+            self._seed_finished(seed_finished, now)
+
+    def _seed_finished(self, book_ids: Collection[str], now: str) -> None:
+        """Mark these Books (each with a Book File in a Read Folder) Finished, as seeded,
+        unless one has a mark already, Finished or cleared: seeding never overrides the
+        reader. Call it inside a write, holding the lock."""
+        self._db.executemany(
+            "INSERT OR IGNORE INTO finished_marks (book_id, state, marked_by, marked_at)"
+            " VALUES (?, 'finished', 'seeding', ?)",
+            [(book_id, now) for book_id in sorted(book_ids)],
+        )
 
     def books_with_files(self) -> list[StoredBook]:
         return self._books_with_files("")
@@ -514,8 +533,12 @@ class ReaderStateStore:
                 )
         return MoveRecord(action_id, book_id, folder, moved_at, tuple(files))
 
-    def record_move_back(self, action_id: int, files: list[BookFileRecord]) -> None:
-        """The move is undone: its Book Files are back on the Shelf, and it is forgotten."""
+    def record_move_back(
+        self, action_id: int, files: list[BookFileRecord], seed_finished: Collection[str], now: str
+    ) -> None:
+        """The move is undone: its Book Files are back on the Shelf, and it is forgotten.
+        A Book now back in a Read Folder, in `seed_finished`, is seeded as a Scan would
+        (see _seed_finished), in the same step, as no Scan runs."""
         with self._lock, self._db:
             self._db.executemany(
                 "INSERT OR REPLACE INTO book_files (rel_path, book_id, size, mtime_ns, category)"
@@ -523,6 +546,7 @@ class ReaderStateStore:
                 [(f.rel_path, f.book_id, f.size, f.mtime_ns, f.category) for f in files],
             )
             self._db.execute("DELETE FROM move_actions WHERE action_id = ?", (action_id,))
+            self._seed_finished(seed_finished, now)
 
     def move_records(self) -> list[MoveRecord]:
         """Every recorded move not undone, newest first."""
