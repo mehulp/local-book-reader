@@ -30,7 +30,7 @@ import dataclasses
 import logging
 import os
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -43,7 +43,7 @@ from reader.scans import Progress
 from reader.store import BookFileRecord, ReaderStateStore, StoredBook, path_key
 
 UNCATEGORIZED = "Uncategorized"
-READ_FOLDER = "read"  # a folder named Read, in any case, at any depth
+READ_FOLDER_NAME = "read"  # casefolded: a folder named Read, in any case, at any depth
 PROGRESS_EVERY = 100  # Books between progress lines while inspecting
 SETTLE_NS = 30 * 10**9  # a file written to more recently than this may be incomplete
 # Robocopy dates a file it is still copying 1980-01-01, and preallocates its full size,
@@ -53,7 +53,10 @@ UNFINISHED_COPY_BEFORE_NS = int(datetime(1980, 1, 2, tzinfo=UTC).timestamp()) * 
 log = logging.getLogger(__name__)
 
 
-def scan(config: Config, store: ReaderStateStore, covers: Covers, progress: Progress) -> None:
+def scan(
+    config: Config, store: ReaderStateStore, covers: Covers, progress: Progress, clock: Callable[[], datetime]
+) -> None:
+    """`clock` gives the time a Book seeded Finished is recorded as marked."""
     excluded = {_normalise(folder) for folder in (*config.excluded_folders, *MOVED_OUT_FOLDERS)}
     before = store.book_files()
     known_at = {path_key(rel_path): record for rel_path, record in before.items()}
@@ -91,7 +94,7 @@ def scan(config: Config, store: ReaderStateStore, covers: Covers, progress: Prog
         records,
         carry_overs({rel_path: record.book_id for rel_path, record in before.items()}, records),
         seed_finished={record.book_id for record in records if in_read_folder(record.rel_path)},
-        seeded_at=timestamp(datetime.now(UTC)),
+        now=timestamp(clock()),
     )
     progress.shelf_changed()
     _inspect_new_books(config, store, covers, progress, checked)
@@ -198,7 +201,7 @@ def in_read_folder(rel_path: str) -> bool:
     any case (`Fiction/Read/Kim.pdf`, `Fiction/Some Series/READ/Kim.pdf`), not merely a
     name containing it (`Reader's Digest`)."""
     *folders, _ = rel_path.split("/")
-    return any(folder.casefold() == READ_FOLDER for folder in folders)
+    return any(folder.casefold() == READ_FOLDER_NAME for folder in folders)
 
 
 def category_of(rel_path: str) -> str:

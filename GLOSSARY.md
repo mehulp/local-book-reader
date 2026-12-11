@@ -51,7 +51,7 @@ A folder under the **Library Root** whose contents are not part of the **Library
 _Avoid_: ignored folder, hidden folder
 
 **Read Folder**:
-A folder named Read, in any case and at any depth under the **Library Root**, such as `Fiction/Read`. A **Book** with a **Book File** in one starts out **Finished**, unless the reader has already marked or unmarked it. A Read Folder is still part of the **Library**, and a top-level one is still a **Category**.
+A folder named Read, in any case and at any depth under the **Library Root**, such as `Fiction/Read`. A **Book** with a **Book File** in one starts out **Finished** (it is *seeded*), unless the reader has already marked or unmarked it. A Read Folder is still part of the **Library**, and a top-level one is still a **Category**.
 _Avoid_: finished folder, done folder
 
 **Shelf**:

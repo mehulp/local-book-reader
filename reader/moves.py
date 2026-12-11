@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from reader.config import DELETED_FOLDER, DUPLICATES_FOLDER, MOVED_OUT_FOLDERS, READER_STATE_FOLDER, Config
-from reader.scanner import category_of
+from reader.scanner import category_of, in_read_folder
 from reader.scans import Scans
 from reader.store import BookFileRecord, MovedFile, MoveRecord, ReaderStateStore, path_key
 
@@ -106,8 +106,9 @@ def _still_there(root: Path, file: MovedFile) -> bool:
     return (stat.st_size, stat.st_mtime_ns) == (file.size, file.mtime_ns)
 
 
-def undo(config: Config, store: ReaderStateStore, scans: Scans, action_id: int) -> MoveRecord:
-    """Move the Book Files back to where they came from, and put them on the Shelf again."""
+def undo(config: Config, store: ReaderStateStore, scans: Scans, action_id: int, now: str) -> MoveRecord:
+    """Move the Book Files back to where they came from, and put them on the Shelf again,
+    seeded Finished if one is back in a Read Folder, as a Scan would (#37)."""
     with _no_scan(scans):
         record = next((r for r in undoable(config, store) if r.action_id == action_id), None)
         if record is None:
@@ -134,7 +135,8 @@ def undo(config: Config, store: ReaderStateStore, scans: Scans, action_id: int) 
             BookFileRecord(file.source, record.book_id, *_size_and_mtime(root / file.source), category_of(file.source))
             for file in record.files
         ]
-        store.record_move_back(record.action_id, back)
+        in_read = {record.book_id} if any(in_read_folder(file.source) for file in record.files) else set()
+        store.record_move_back(record.action_id, back, in_read, now)
         return record
 
 

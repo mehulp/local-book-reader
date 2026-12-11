@@ -1,7 +1,7 @@
 """Reading Status: Not started and Reading are worked out; Finished is set by hand (#35)."""
 
-from tests.test_continue_reading import Reader
 from tests.conftest import rescan
+from tests.test_continue_reading import Reader
 from tests.test_shelf_filters import titles
 
 
@@ -364,3 +364,39 @@ def test_a_file_replaced_in_a_read_folder_keeps_the_reader_s_unmarking(library, 
     library.pdf("Fiction/Read/Kim.pdf", pages=12, text="a better scan")
 
     assert statuses(start_app()) == {"Kim": "not_started"}
+
+
+def test_a_book_put_back_into_a_read_folder_by_undo_is_finished_at_once(library, config, start_app):
+    """A Book deleted from a Read Folder before Read Folders were seeded, and put back by
+    Undo after: no Scan runs, yet the Shelf shows it with its mark. Builds a Reader State
+    as Phase 2 left it (migrations 1 to 7), with that move recorded, since no API makes
+    one; what it shows is checked through the API."""
+    import os
+    import sqlite3
+
+    from reader.fingerprint import book_id
+    from reader.store import MIGRATIONS
+
+    moved = library.pdf("Deleted/Kim.pdf", pages=10)
+    size, mtime_ns = moved.stat().st_size, moved.stat().st_mtime_ns
+    config.reader_state_dir.mkdir()
+    db = sqlite3.connect(config.reader_state_dir / "reader.db")
+    for version, script in enumerate(MIGRATIONS[:7], start=1):
+        db.executescript(f"BEGIN; {script} PRAGMA user_version = {version}; COMMIT;")
+    db.execute("INSERT INTO books (book_id, format) VALUES (?, 'pdf')", (book_id(moved),))
+    db.execute(
+        "INSERT INTO move_actions (book_id, folder, moved_at) VALUES (?, 'Deleted', '2026-12-10T10:00:00.000+00:00')",
+        (book_id(moved),),
+    )
+    db.execute(
+        "INSERT INTO moved_files VALUES (1, 'Fiction/Read/Kim.pdf', 'Deleted/Kim.pdf', ?, ?)", (size, mtime_ns)
+    )
+    db.commit()
+    db.close()
+    client = start_app()
+    assert statuses(client) == {}
+
+    assert client.post("/api/moves/1/undo").status_code == 200
+
+    assert os.path.isfile(library.root / "Fiction/Read/Kim.pdf")
+    assert statuses(client) == {"Kim": "finished"}

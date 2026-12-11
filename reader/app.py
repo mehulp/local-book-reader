@@ -60,7 +60,8 @@ def create_app(
     config_path: Path | None = None,
     folder_picker: settings.FolderPicker | None = None,
 ) -> FastAPI:
-    """`clock` is the time of day, for Reading Positions. `stop` asks the server running
+    """`clock` is the time of day, for what the Reader State records with a time (Reading
+    Positions, Finished marks, moves). `stop` asks the server running
     the app to shut down cleanly; without it (in process, under tests) the shutdown route
     can't stop anything and no heartbeat is watched for. `heartbeat_clock` measures the
     silence, in seconds. `config_path` is the settings file `config` was read from, where
@@ -394,7 +395,8 @@ def create_app(
     @app.post("/api/moves/{action_id}/undo")
     def undo_move(action_id: int, request: Request) -> dict:
         library = library_of(request)
-        return {"move": move_entry(moves.undo(config, library.store, library.scans, action_id))}
+        now = positions.timestamp(clock())
+        return {"move": move_entry(moves.undo(config, library.store, library.scans, action_id, now))}
 
     @app.get("/api/reader-tabs")
     def tab_set(request: Request) -> dict:
