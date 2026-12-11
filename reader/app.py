@@ -283,19 +283,12 @@ def create_app(
     @app.get("/api/books/{book_id}/bookmarks")
     def book_bookmarks(book_id: str, request: Request) -> dict:
         known_book(request, book_id)
-        return {"bookmarks": [bookmarks.to_api(mark) for mark in store_of(request).bookmarks(book_id)]}
+        return {"bookmarks": [bookmarks.to_api(saved) for saved in store_of(request).bookmarks(book_id)]}
 
     @app.post("/api/books/{book_id}/bookmarks", status_code=201)
     def add_bookmark(book_id: str, new: bookmarks.NewBookmark, request: Request) -> dict:
         known_book(request, book_id)
-        added = store_of(request).add_bookmark(
-            book_id,
-            new.format,
-            new.locator.type,
-            str(new.locator.value),
-            new.label_or_page(),
-            positions.timestamp(clock()),
-        )
+        added = store_of(request).add_bookmark(book_id, new.to_stored(clock()))
         return {"bookmark": bookmarks.to_api(added)}
 
     @app.get("/api/continue-reading")

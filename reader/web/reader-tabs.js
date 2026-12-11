@@ -5,6 +5,7 @@
 // it when activated. A live viewer in the background is simply hidden: it keeps its
 // place, sends no saves, and refits to the window when shown again.
 
+import { deferred } from "./deferred.js";
 import { keepReadingPosition, savesSettled } from "./reading-position.js";
 import { configureEmbeddedViewers } from "./viewer-hook.js";
 import { stamped } from "./writer.js";
@@ -35,7 +36,7 @@ export function createReaderTabs({
     if (!tab) return;
     tab.keeper?.stop(); // the viewer reloaded in its iframe: flush what the old one had
     tab.keeper = keepReadingPosition(viewerWindow, tab.book.position_url);
-    tab.keeperMade();
+    tab.keeperMade.resolve();
   });
   shelfTab.addEventListener("click", () => {
     // Already on the Shelf: nothing changes, so nothing to save. This also keeps a click
@@ -100,7 +101,7 @@ export function createReaderTabs({
   async function keeperOf(tab) {
     if (!tab?.iframe) return null;
     const iframe = tab.iframe;
-    await tab.keeperReady;
+    await tab.keeperMade.promise;
     return tab.iframe === iframe ? tab.keeper : null;
   }
 
@@ -168,9 +169,7 @@ export function createReaderTabs({
   }
 
   function loadViewer(tab) {
-    tab.keeperReady = new Promise((resolve) => {
-      tab.keeperMade = resolve;
-    });
+    tab.keeperMade = deferred(); // the viewer sets up its keeper once it has loaded
     const iframe = document.createElement("iframe");
     iframe.className = "viewer";
     iframe.title = `${tab.book.title}: viewer`;

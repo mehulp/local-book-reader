@@ -4,7 +4,7 @@ import re
 
 from playwright.sync_api import Page, expect
 
-from tests.browser.reader_ui import open_book, save_reading_position, show_shelf
+from tests.browser.reader_ui import open_book, reader_tab, save_reading_position, shelf_card, show_shelf
 from tests.browser.test_reading_position import (
     record_saves,
     scroll_to,
@@ -25,6 +25,17 @@ def open_panel(page: Page) -> None:
 
 def bookmark_rows(page: Page):
     return panel(page).get_by_role("listitem")
+
+
+def bookmark(page: Page, base_url: str, title: str, number: int, label: str) -> None:
+    """Bookmark a page of the Book through the API, before the test opens the reader."""
+    book = next(book for book in page.request.get(f"{base_url}/api/books").json()["books"] if book["title"] == title)
+    body = {"format": "pdf", "locator": {"type": "page", "value": number}, "label": label}
+    assert page.request.post(f"{base_url}/api/books/{book['book_id']}/bookmarks", data=body).ok
+
+
+def viewer_page_number(page: Page) -> int:
+    return viewer_eval(page, "() => PDFViewerApplication.pdfViewer.currentPageNumber")
 
 
 def wait_until_shown_from_the_top(page: Page, number: int) -> None:
@@ -78,11 +89,11 @@ def test_a_bookmark_clicked_while_the_book_restores_waits_for_the_restore(page: 
         "**/position", lambda route: held.append(route) if route.request.method == "GET" else route.fallback()
     )
     page.goto(base_url)
-    page.locator("#books").get_by_role("button", name=re.compile("^Kim")).click()  # its saved place, held back
+    with page.expect_request(lambda request: request.url.endswith("/position") and request.method == "GET"):
+        shelf_card(page, "Kim").click()  # its saved place, held back
     open_panel(page)
 
     panel(page).get_by_role("button", name="The Great Game, page 9").click()
-    page.wait_for_timeout(300)
     held[0].continue_()
 
     wait_until_shown_from_the_top(page, 9)
@@ -101,3 +112,76 @@ def test_an_unreadable_book_has_no_bookmarks(page: Page, library, serve):
     expect(page.get_by_role("button", name="Bookmarks", exact=True)).to_be_visible()
     show_shelf(page)
     expect(page.get_by_role("button", name="Bookmarks", exact=True)).to_be_hidden()
+
+
+def test_switching_tabs_never_shows_the_other_books_bookmarks(page: Page, library, serve):
+    library.pdf("Fiction/Kim.pdf", pages=10)
+    library.pdf("Fiction/Amy.pdf", pages=10)
+    base_url = serve()
+    bookmark(page, base_url, "Kim", 7, "The lama")
+    bookmark(page, base_url, "Amy", 2, "Bath")
+    page.goto(base_url)
+    open_book(page, "Amy")
+    open_book(page, "Kim")
+    open_panel(page)
+    expect(bookmark_rows(page)).to_have_text([re.compile("The lama")])
+
+    held = []
+    page.route("**/bookmarks", lambda route: held.append(route))
+    reader_tab(page, "Amy").click()
+    expect(bookmark_rows(page)).to_have_count(0)  # not Kim's, while Amy's are on their way
+    held[0].abort()
+    expect(panel(page)).to_contain_text("Couldn't load the Bookmarks.")
+    expect(bookmark_rows(page)).to_have_count(0)
+
+
+def test_a_bookmark_jumps_to_its_page_when_pages_scroll_one_at_a_time(page: Page, library, serve):
+    library.pdf("Fiction/Kim.pdf", pages=12, text="Kim")
+    base_url = serve()
+    bookmark(page, base_url, "Kim", 9, "The Great Game")
+    saves = record_saves(page)
+    page.goto(base_url)
+    viewer = open_book(page, "Kim")
+    viewer.locator("#secondaryToolbarToggleButton").click()
+    viewer.locator("#scrollPage").click()
+    open_panel(page)
+
+    panel(page).get_by_role("button", name="The Great Game, page 9").click()
+
+    expect(viewer.locator("#pageNumber")).to_have_value("9")
+    wait_for_save(page, saves, lambda save: save["locator"]["value"] == 9)
+
+
+def test_a_bookmark_past_the_last_page_jumps_to_the_last_page(page: Page, library, serve):
+    library.pdf("Fiction/Kim.pdf", pages=10, text="Kim")
+    base_url = serve()
+    bookmark(page, base_url, "Kim", 50, "From the longer edition")
+    page.goto(base_url)
+    viewer = open_book(page, "Kim")
+    open_panel(page)
+
+    panel(page).get_by_role("button", name="From the longer edition, page 50").click()
+
+    expect(viewer.locator("#pageNumber")).to_have_value("10")
+
+
+def test_the_bookmark_form_keeps_its_label_and_hands_focus_back(page: Page, library, serve):
+    library.pdf("Fiction/Kim.pdf", pages=10)
+    page.goto(serve())
+    open_book(page, "Kim")
+    open_panel(page)
+    add = panel(page).get_by_role("button", name="Bookmark this page")
+    label = panel(page).get_by_role("textbox", name="Label")
+
+    add.click()
+    label.fill("Half typ")
+    reader_tab(page, "Kim").click()  # the tab already showing
+    expect(label).to_have_value("Half typ")
+
+    panel(page).get_by_role("button", name="Cancel").click()
+    expect(add).to_be_focused()
+    add.click()
+    label.fill("The lama")
+    label.press("Enter")
+    expect(bookmark_rows(page)).to_have_text([re.compile("The lama")])
+    expect(add).to_be_focused()

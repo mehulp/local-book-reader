@@ -304,7 +304,7 @@ main { flex: 1; min-height: 0; position: relative; }
 /* The first of them shown is pushed to the right. */
 .bookmarks-toggle, .bookmarks-toggle[hidden] + .finished-book { margin-left: auto; }
 .bookmarks-toggle:hover { color: var(--accent); border-color: var(--accent); }
-.finished-book[hidden], .delete-book[hidden] { display: none; }
+.bookmarks-toggle[hidden], .finished-book[hidden], .delete-book[hidden] { display: none; }
 .finished-book:hover { color: var(--accent); border-color: var(--accent); }
 .delete-book:hover { color: #b3261e; border-color: #b3261e; }
 
@@ -429,5 +429,4 @@ main { flex: 1; min-height: 0; position: relative; }
 .bookmark-jump:hover, .bookmark-jump:focus-visible { background: var(--surface); }
 .bookmark-page { flex: none; color: var(--muted); font-size: 12px; min-width: 3.5em; }
 .bookmark-label { overflow-wrap: anywhere; }
-.bookmarks-toggle[hidden] { display: none; }
 .bookmarks-toggle[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }

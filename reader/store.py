@@ -168,7 +168,7 @@ class StoredPosition:
 class StoredBookmark:
     """A page saved in a Book, with a label: a typed Locator, never a bare page (ADR 0005)."""
 
-    bookmark_id: int
+    bookmark_id: int | None  # None until the store has kept it
     format: str
     locator_type: str
     locator_value: str
@@ -440,9 +440,7 @@ class ReaderStateStore:
             ).fetchone()
         return reading_status(bool(finished), bool(started))
 
-    def add_bookmark(
-        self, book_id: str, format: str, locator_type: str, locator_value: str, label: str, now: str
-    ) -> StoredBookmark:
+    def add_bookmark(self, book_id: str, bookmark: StoredBookmark) -> StoredBookmark:
         """Bookmark a page of the Book that stands for this one now (see current_book_id),
         in one step with finding it, as a Reading Position save does."""
         with self._lock, self._db:
@@ -450,9 +448,17 @@ class ReaderStateStore:
             bookmark_id = self._db.execute(
                 "INSERT INTO bookmarks (book_id, format, locator_type, locator_value, label, created_at, updated_at)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (book_id, format, locator_type, locator_value, label, now, now),
+                (
+                    book_id,
+                    bookmark.format,
+                    bookmark.locator_type,
+                    bookmark.locator_value,
+                    bookmark.label,
+                    bookmark.created_at,
+                    bookmark.updated_at,
+                ),
             ).lastrowid
-        return StoredBookmark(bookmark_id, format, locator_type, locator_value, label, now, now)
+        return dataclasses.replace(bookmark, bookmark_id=bookmark_id)
 
     def bookmarks(self, book_id: str) -> list[StoredBookmark]:
         """The Bookmarks of the Book that stands for this one now, by page, then in the
