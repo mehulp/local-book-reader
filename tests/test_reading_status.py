@@ -1,6 +1,7 @@
 """Reading Status: Not started and Reading are worked out; Finished is set by hand (#35)."""
 
 from tests.test_continue_reading import Reader
+from tests.test_shelf_filters import titles
 
 
 def statuses(client) -> dict[str, str]:
@@ -216,3 +217,60 @@ def test_a_tab_still_showing_a_replaced_file_reads_and_marks_the_book_that_repla
     assert unmark_finished(client, old) == {"reading_status": "not_started"}
     assert statuses(client) == {"Kim": "not_started"}
     assert client.get("/api/books/not-a-book/finished").status_code == 404
+
+
+# The status filter on the Shelf (#36)
+
+
+def client_with_one_book_per_status(library, start_app):
+    """Kim started, Shogun Finished, Sapiens never opened. Returns the client."""
+    library.pdf("Fiction/Kim - Rudyard Kipling.pdf", pages=10)
+    library.pdf("Fiction/Shogun - James Clavell.pdf", pages=10)
+    library.pdf("Non-fiction/Sapiens - Yuval Noah Harari.pdf", pages=10)
+    reader = Reader(start_app())
+    reader.read("Kim", 3)
+    mark_finished(reader.client, reader.ids["Shogun"])
+    return reader.client
+
+
+def test_the_status_filter_shows_only_books_with_that_reading_status(library, start_app):
+    client = client_with_one_book_per_status(library, start_app)
+
+    assert titles(client, status="reading") == ["Kim"]
+    assert titles(client, status="finished") == ["Shogun"]
+    assert titles(client, status="not_started") == ["Sapiens"]
+    assert titles(client) == ["Kim", "Sapiens", "Shogun"]
+
+
+def test_the_status_filter_combines_with_a_category_and_a_search(library, start_app):
+    library.pdf("Fiction/Kim - Rudyard Kipling.pdf", pages=10)
+    library.pdf("Fiction/Plain Tales from the Hills - Rudyard Kipling.pdf", pages=10)
+    library.pdf("Non-fiction/Something of Myself - Rudyard Kipling.pdf", pages=10)
+    library.pdf("Fiction/Shogun - James Clavell.pdf", pages=10)
+    reader = Reader(start_app())
+    for title in ("Kim", "Something of Myself", "Shogun"):
+        reader.read(title, 2)
+    client = reader.client
+
+    assert titles(client, status="reading", category="Fiction") == ["Kim", "Shogun"]
+    assert titles(client, status="reading", search="kipling") == ["Kim", "Something of Myself"]
+    assert titles(client, status="reading", category="Fiction", search="kipling") == ["Kim"]
+    assert titles(client, status="not_started", search="kipling") == ["Plain Tales from the Hills"]
+
+
+def test_the_status_filter_leaves_the_total_and_the_category_counts_alone(library, start_app):
+    client = client_with_one_book_per_status(library, start_app)
+
+    listing = client.get("/api/books", params={"status": "finished"}).json()
+    assert (len(listing["books"]), listing["total"]) == (1, 3)
+    assert client.get("/api/categories").json() == {
+        "categories": [{"name": "Fiction", "count": 2}, {"name": "Non-fiction", "count": 1}],
+        "total": 3,
+    }
+
+
+def test_an_unknown_status_is_refused(library, start_app):
+    library.pdf("Fiction/Kim.pdf")
+    client = start_app()
+
+    assert client.get("/api/books", params={"status": "started"}).status_code == 422

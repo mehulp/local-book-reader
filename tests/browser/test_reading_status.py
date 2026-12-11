@@ -128,3 +128,68 @@ def test_a_restored_tab_says_its_book_is_finished(page: Page, library, serve):
 
     expect(reader_tab(page, "Kim")).to_have_attribute("aria-selected", "true")
     expect(page.get_by_role("button", name="Mark as not Finished", exact=True)).to_be_visible()
+
+
+# The status filter on the Shelf (#36)
+
+
+def status_filter(page: Page):
+    return page.get_by_role("combobox", name="Reading Status")
+
+
+def test_the_status_filter_shows_finished_books_and_is_remembered(page: Page, library, serve):
+    library.pdf("Non-fiction/Sapiens - Yuval Noah Harari.pdf", pages=3)
+    base_url = build(library, page, serve)  # Kim started, Shogun and Sapiens never opened
+    shogun = next(b for b in page.request.get(f"{base_url}/api/books").json()["books"] if b["title"] == "Shogun")
+    assert page.request.put(f"{base_url}/api/books/{shogun['book_id']}/finished").ok
+    page.goto(base_url)
+    cards = page.locator("#books .book-title")
+    expect(cards).to_have_text(["Kim", "Sapiens", "Shogun"])
+    expect(status_filter(page)).to_have_value("")
+
+    status_filter(page).select_option(label="Finished")
+
+    expect(cards).to_have_text(["Shogun"])
+    expect(page.locator("#shelf-count")).to_have_text("1 of 3 Books")
+    expect(continue_reading(page)).to_be_hidden()  # it steps aside, as for the other filters
+
+    page.reload()
+    expect(status_filter(page)).to_have_value("finished")
+    expect(cards).to_have_text(["Shogun"])
+    expect(page.locator("#shelf-count")).to_have_text("1 of 3 Books")
+    page.get_by_role("button", name="List", exact=True).click()
+    expect(page.get_by_role("table", name="Shelf").get_by_role("rowheader")).to_have_text([re.compile("^Shogun")])
+
+    status_filter(page).select_option(label="Not started")
+    expect(page.get_by_role("table", name="Shelf").get_by_role("rowheader")).to_have_text(["Sapiens"])
+    status_filter(page).select_option(label="All")
+    expect(page.locator("#shelf-count")).to_have_text("3 Books")
+    expect(continue_card(page, "Kim")).to_be_visible()
+
+
+def remember_status(page: Page, status: str) -> None:
+    """As if the reader had picked `status` on an earlier visit."""
+    page.add_init_script(f"localStorage.setItem('local-book-reader.status-filter', '{status}')")
+
+
+def test_continue_reading_never_shows_at_launch_when_a_status_is_remembered(page: Page, library, serve):
+    base_url = build(library, page, serve)  # Kim is in Continue Reading
+    remember_status(page, "not_started")
+    held = []
+    page.route("**/api/books?*status=*", lambda route: held.append(route))  # the narrowed Shelf, held back
+
+    with page.expect_request("**/api/books?*status=*"):
+        page.goto(base_url)
+
+    expect(continue_reading(page)).to_be_hidden()
+    held[0].continue_()
+    expect(page.locator("#books .book-title")).to_have_text(["Shogun"])
+    expect(continue_reading(page)).to_be_hidden()
+
+
+def test_an_empty_library_says_so_even_when_a_status_is_remembered(page: Page, library, serve):
+    remember_status(page, "finished")
+
+    page.goto(serve())
+
+    expect(page.locator("#shelf-status")).to_have_text("No Books found in the Library.")

@@ -51,7 +51,7 @@ A folder under the **Library Root** whose contents are not part of the **Library
 _Avoid_: ignored folder, hidden folder
 
 **Shelf**:
-The browsable view of every **Book** in the **Library** that is not a **Missing Book**. It can be filtered by **Category** and searched by **Title**, **Author** and folder.
+The browsable view of every **Book** in the **Library** that is not a **Missing Book**. It can be filtered by **Category** and by **Reading Status**, and searched by **Title**, **Author** and folder.
 _Avoid_: home, grid, library view
 
 **Cover**:

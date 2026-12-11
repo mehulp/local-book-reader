@@ -13,11 +13,13 @@ const shelfSection = document.getElementById("shelf");
 const shelfStatus = document.getElementById("shelf-status");
 const shelfCount = document.getElementById("shelf-count");
 const categoryFilter = document.getElementById("category-filter");
+const statusFilter = document.getElementById("status-filter");
 const searchBox = document.getElementById("shelf-search");
 const bookList = document.getElementById("books");
 const bookTable = document.getElementById("book-table");
 const viewButtons = { cards: document.getElementById("view-cards"), list: document.getElementById("view-list") };
 const VIEW_KEY = "local-book-reader.shelf-view"; // the chosen view, in the Edge profile (#26)
+const STATUS_KEY = "local-book-reader.status-filter"; // the chosen Reading Status, likewise (#36)
 const continueSection = document.getElementById("continue-reading");
 const continueList = document.getElementById("continue-books");
 const deleteBookButton = document.getElementById("delete-book");
@@ -127,6 +129,28 @@ for (const [view, button] of Object.entries(viewButtons)) {
 }
 showView(savedView());
 
+// The Reading Status filter: remembered like the view, as it says how to browse the Shelf.
+statusFilter.value = savedStatus();
+// Narrowed from the start, so Continue Reading never shows while the narrowed Shelf loads.
+shelfSection.classList.toggle("narrowed", statusFilter.value !== "");
+statusFilter.addEventListener("change", () => {
+  try {
+    localStorage.setItem(STATUS_KEY, statusFilter.value);
+  } catch {
+    // storage turned off: the choice lasts as long as the page
+  }
+  loadShelf();
+});
+
+function savedStatus() {
+  try {
+    const saved = localStorage.getItem(STATUS_KEY) ?? "";
+    return [...statusFilter.options].some((option) => option.value === saved) ? saved : "";
+  } catch {
+    return "";
+  }
+}
+
 function savedView() {
   try {
     return localStorage.getItem(VIEW_KEY) === "list" ? "list" : "cards";
@@ -171,7 +195,10 @@ async function start() {
   await scans.check(); // first, so a scan that changes the Shelf after this load reloads it
   const [shelf, tabSet, started] = await Promise.all([fetchBooks({}), fetchTabSet(), fetchContinueReading()]);
   if (!shelf) return;
-  if (load === shelfLoads) renderShelf(shelf, {});
+  // A remembered Reading Status narrows the Shelf from the start; the whole one is still
+  // what the tabs are restored from.
+  if (statusFilter.value) loadShelf();
+  else if (load === shelfLoads) renderShelf(shelf, {});
   if (started && refresh === refreshes) renderContinueReading(started);
   if (tabSet) {
     readerTabs.restore(tabSet.book_ids, tabSet.active, new Map(shelf.books.map((book) => [book.book_id, book])));
@@ -187,20 +214,22 @@ async function reloadShelf() {
   if (started && refresh === refreshes) renderContinueReading(started);
 }
 
-// The Shelf as narrowed down by the Category filter and the search box right now.
+// The Shelf as narrowed down by the Category filter, the search box and the Reading
+// Status filter right now.
 async function loadShelf() {
   clearTimeout(searchTimer);
   const load = ++shelfLoads;
-  const narrowing = { category: categoryFilter.value, search: searchBox.value.trim() };
+  const narrowing = { category: categoryFilter.value, search: searchBox.value.trim(), status: statusFilter.value };
   const shelf = await fetchBooks(narrowing);
   await restored;
   if (shelf && load === shelfLoads) renderShelf(shelf, narrowing);
 }
 
-async function fetchBooks({ category, search }) {
+async function fetchBooks({ category, search, status }) {
   const query = new URLSearchParams();
   if (category) query.set("category", category);
   if (search) query.set("search", search);
+  if (status) query.set("status", status);
   try {
     const response = await fetch(`/api/books${query.toString() ? `?${query}` : ""}`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -259,8 +288,10 @@ function placeIn(entry) {
   return entry.page_count ? `Page ${page} of ${entry.page_count}` : `Page ${page}`;
 }
 
-function renderShelf({ books, total }, { category, search }) {
-  const narrowed = Boolean(category || search);
+function renderShelf({ books, total }, { category, search, status }) {
+  // An empty Library isn't narrowed, whatever is chosen: a remembered Reading Status
+  // mustn't say "No Books match." of a Library that has none, or is still being scanned.
+  const narrowed = total > 0 && Boolean(category || search || status);
   bookList.replaceChildren(...books.map(bookCard));
   shelfList.render(books);
   shelfCount.textContent = narrowed ? `${books.length} of ${booksText(total)}` : booksText(total);
