@@ -14,12 +14,12 @@ const shelfStatus = document.getElementById("shelf-status");
 const shelfCount = document.getElementById("shelf-count");
 const categoryFilter = document.getElementById("category-filter");
 const statusFilter = document.getElementById("status-filter");
-const STATUS_KEY = "local-book-reader.status-filter"; // the chosen Reading Status, in the Edge profile (#36)
 const searchBox = document.getElementById("shelf-search");
 const bookList = document.getElementById("books");
 const bookTable = document.getElementById("book-table");
 const viewButtons = { cards: document.getElementById("view-cards"), list: document.getElementById("view-list") };
 const VIEW_KEY = "local-book-reader.shelf-view"; // the chosen view, in the Edge profile (#26)
+const STATUS_KEY = "local-book-reader.status-filter"; // the chosen Reading Status, likewise (#36)
 const continueSection = document.getElementById("continue-reading");
 const continueList = document.getElementById("continue-books");
 const deleteBookButton = document.getElementById("delete-book");
@@ -131,6 +131,8 @@ showView(savedView());
 
 // The Reading Status filter: remembered like the view, as it says how to browse the Shelf.
 statusFilter.value = savedStatus();
+// Narrowed from the start, so Continue Reading never shows while the narrowed Shelf loads.
+shelfSection.classList.toggle("narrowed", statusFilter.value !== "");
 statusFilter.addEventListener("change", () => {
   try {
     localStorage.setItem(STATUS_KEY, statusFilter.value);
@@ -287,7 +289,9 @@ function placeIn(entry) {
 }
 
 function renderShelf({ books, total }, { category, search, status }) {
-  const narrowed = Boolean(category || search || status);
+  // An empty Library isn't narrowed, whatever is chosen: a remembered Reading Status
+  // mustn't say "No Books match." of a Library that has none, or is still being scanned.
+  const narrowed = total > 0 && Boolean(category || search || status);
   bookList.replaceChildren(...books.map(bookCard));
   shelfList.render(books);
   shelfCount.textContent = narrowed ? `${books.length} of ${booksText(total)}` : booksText(total);

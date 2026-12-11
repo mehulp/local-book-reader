@@ -222,7 +222,7 @@ def test_a_tab_still_showing_a_replaced_file_reads_and_marks_the_book_that_repla
 # The status filter on the Shelf (#36)
 
 
-def three_statuses(library, start_app):
+def client_with_one_book_per_status(library, start_app):
     """Kim started, Shogun Finished, Sapiens never opened. Returns the client."""
     library.pdf("Fiction/Kim - Rudyard Kipling.pdf", pages=10)
     library.pdf("Fiction/Shogun - James Clavell.pdf", pages=10)
@@ -234,13 +234,12 @@ def three_statuses(library, start_app):
 
 
 def test_the_status_filter_shows_only_books_with_that_reading_status(library, start_app):
-    client = three_statuses(library, start_app)
+    client = client_with_one_book_per_status(library, start_app)
 
     assert titles(client, status="reading") == ["Kim"]
     assert titles(client, status="finished") == ["Shogun"]
     assert titles(client, status="not_started") == ["Sapiens"]
     assert titles(client) == ["Kim", "Sapiens", "Shogun"]
-
 
 
 def test_the_status_filter_combines_with_a_category_and_a_search(library, start_app):
@@ -260,7 +259,7 @@ def test_the_status_filter_combines_with_a_category_and_a_search(library, start_
 
 
 def test_the_status_filter_leaves_the_total_and_the_category_counts_alone(library, start_app):
-    client = three_statuses(library, start_app)
+    client = client_with_one_book_per_status(library, start_app)
 
     listing = client.get("/api/books", params={"status": "finished"}).json()
     assert (len(listing["books"]), listing["total"]) == (1, 3)

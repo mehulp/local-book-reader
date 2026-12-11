@@ -165,3 +165,31 @@ def test_the_status_filter_shows_finished_books_and_is_remembered(page: Page, li
     status_filter(page).select_option(label="All")
     expect(page.locator("#shelf-count")).to_have_text("3 Books")
     expect(continue_card(page, "Kim")).to_be_visible()
+
+
+def remember_status(page: Page, status: str) -> None:
+    """As if the reader had picked `status` on an earlier visit."""
+    page.add_init_script(f"localStorage.setItem('local-book-reader.status-filter', '{status}')")
+
+
+def test_continue_reading_never_shows_at_launch_when_a_status_is_remembered(page: Page, library, serve):
+    base_url = build(library, page, serve)  # Kim is in Continue Reading
+    remember_status(page, "not_started")
+    held = []
+    page.route("**/api/books?*status=*", lambda route: held.append(route))  # the narrowed Shelf, held back
+
+    with page.expect_request("**/api/books?*status=*"):
+        page.goto(base_url)
+
+    expect(continue_reading(page)).to_be_hidden()
+    held[0].continue_()
+    expect(page.locator("#books .book-title")).to_have_text(["Shogun"])
+    expect(continue_reading(page)).to_be_hidden()
+
+
+def test_an_empty_library_says_so_even_when_a_status_is_remembered(page: Page, library, serve):
+    remember_status(page, "finished")
+
+    page.goto(serve())
+
+    expect(page.locator("#shelf-status")).to_have_text("No Books found in the Library.")

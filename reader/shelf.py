@@ -10,6 +10,7 @@ Windows compares paths; Categories differing only in case are one Category.
 
 from pathlib import PurePosixPath
 
+from reader.reading_status import ReadingStatus
 from reader.scanner import UNCATEGORIZED
 from reader.store import StoredBook
 from reader.titles import book_name
@@ -31,11 +32,11 @@ def categories(books: list[StoredBook]) -> list[str]:
 def category_counts(books: list[StoredBook]) -> list[tuple[str, int]]:
     """Every Category as `categories` lists it, with how many Books are in it. A Book in
     two Categories counts in both."""
-    return [(name, len(narrowed(books, name, None))) for name in categories(books)]
+    return [(name, len(narrowed(books, name, None, None))) for name in categories(books)]
 
 
 def narrowed(
-    books: list[StoredBook], category: str | None, search: str | None, status: str | None = None
+    books: list[StoredBook], category: str | None, search: str | None, status: ReadingStatus | None
 ) -> list[StoredBook]:
     """The Books in `category` that match `search` and have the Reading Status `status`;
     any may be left out, and a blank search matches everything."""

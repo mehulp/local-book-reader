@@ -12,7 +12,7 @@ import dataclasses
 from dataclasses import dataclass
 from pathlib import Path
 
-from reader.reading_status import reading_status
+from reader.reading_status import ReadingStatus, reading_status
 
 # Append only: each entry migrates the schema from version N to N + 1.
 MIGRATIONS = [
@@ -130,7 +130,7 @@ class StoredBook:
     finished: bool  # it carries a Finished mark
 
     @property
-    def reading_status(self) -> str:
+    def reading_status(self) -> ReadingStatus:
         return reading_status(self.finished, self.started)
 
 
@@ -355,7 +355,7 @@ class ReaderStateStore:
             self.save_position(to_book_id, carried)
             return True
 
-    def mark_current_finished(self, book_id: str, finished: bool, now: str) -> str:
+    def mark_current_finished(self, book_id: str, finished: bool, now: str) -> ReadingStatus:
         """Mark the Book that stands for this one now (see current_book_id) Finished, or
         clear its mark, by the reader's own hand: in one step with finding it, so a scan's
         carry-over can't land in between and leave the mark on a Missing Book. Marking it
@@ -373,7 +373,7 @@ class ReaderStateStore:
             )
             return self.current_reading_status(book_id)
 
-    def current_reading_status(self, book_id: str) -> str:
+    def current_reading_status(self, book_id: str) -> ReadingStatus:
         """The Reading Status of the Book that stands for this one now (see current_book_id)."""
         with self._lock:
             book_id = self.current_book_id(book_id)
