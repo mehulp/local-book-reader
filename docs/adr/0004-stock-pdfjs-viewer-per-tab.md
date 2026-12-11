@@ -6,4 +6,4 @@ We embed the prebuilt PDF.js `viewer.html` once per Reader Tab rather than build
 
 - `PDFViewerApplication` isn't a stable public API. Every PDF.js upgrade must be checked against the hooks we use, so the PDF.js version is pinned.
 - Only the active tab, plus perhaps one more, keeps a live iframe. Other tabs are torn down and rebuilt from their Reading Position, which keeps memory bounded with several large scans open.
-- Phase 3's epub.js viewer slots in as a different iframe under the same Reader Tab model.
+- There is no second viewer. An epub.js iframe was once planned for Phase 3, but EPUB support was dropped (see ADR 0005's status note), so every Reader Tab hosts PDF.js.

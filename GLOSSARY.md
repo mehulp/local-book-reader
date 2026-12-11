@@ -1,6 +1,6 @@
 # Local Book Reader
 
-An offline reader for a personal Library on disk. It remembers where the reader left off in every Book and which Books were open.
+An offline reader for a personal Library of PDFs on disk. It remembers where the reader left off in every Book and which Books were open. It reads PDFs only, on purpose: EPUBs are converted to PDF outside the reader.
 
 ## Language
 
@@ -19,7 +19,7 @@ One distinct document in the **Library**, identified by its content rather than 
 _Avoid_: file, document, item, title
 
 **Book File**:
-A file on disk under the **Library Root** that holds a **Book**'s content. A **Book** usually has one **Book File** but may have several identical copies.
+A PDF file on disk under the **Library Root** that holds a **Book**'s content. A **Book** usually has one **Book File** but may have several identical copies.
 _Avoid_: copy, path, location
 
 **Book ID**:
@@ -69,7 +69,7 @@ The exact spot where the reader left off in a **Book**: its **Locator** plus the
 _Avoid_: progress, bookmark, last page, location
 
 **Locator**:
-The format-specific address in a **Reading Position**: a page number for a PDF, a CFI for an EPUB.
+The address in a **Reading Position**: a page number. It is stored with its type (`pdf` / `page`), so it is not a bare page number (ADR 0005).
 _Avoid_: pointer, anchor
 
 **Continue Reading**:
