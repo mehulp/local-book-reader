@@ -1,6 +1,7 @@
 """Reading Status: Not started and Reading are worked out; Finished is set by hand (#35)."""
 
 from tests.test_continue_reading import Reader
+from tests.conftest import rescan
 from tests.test_shelf_filters import titles
 
 
@@ -274,3 +275,92 @@ def test_an_unknown_status_is_refused(library, start_app):
     client = start_app()
 
     assert client.get("/api/books", params={"status": "started"}).status_code == 422
+
+
+# Seeding Finished from Read Folders (#37)
+
+
+def test_a_book_in_a_read_folder_starts_out_finished(library, start_app):
+    library.pdf("Fiction/Read/Kim - Rudyard Kipling.pdf")
+    library.pdf("Fiction/Shogun - James Clavell.pdf")
+
+    assert statuses(start_app()) == {"Kim": "finished", "Shogun": "not_started"}
+
+
+def test_a_read_folder_is_any_folder_named_read_and_only_that(library, start_app):
+    library.pdf("Fiction/Game of Thrones/Read/A Game of Thrones - George R R Martin.pdf")
+    library.pdf("Non-fiction/READ/Sapiens - Yuval Noah Harari.pdf")
+    library.pdf("Read/Loose Book.pdf")  # a top-level Read: a Category, and a Read Folder
+    library.pdf("Non-fiction/Reader's Digest/Best of 1999.pdf")
+    library.pdf("Fiction/Ready Player One - Ernest Cline.pdf")
+
+    assert statuses(start_app()) == {
+        "A Game of Thrones": "finished",
+        "Sapiens": "finished",
+        "Loose Book": "finished",
+        "Best of 1999": "not_started",
+        "Ready Player One": "not_started",
+    }
+
+
+def test_a_book_with_one_copy_in_a_read_folder_is_finished(library, start_app):
+    library.pdf("Fiction/Kim.pdf")
+    library.copy("Fiction/Kim.pdf", "Fiction/Read/Kim.pdf")
+
+    assert statuses(start_app()) == {"Kim": "finished"}
+
+
+def test_a_book_moved_into_a_read_folder_is_finished_after_the_next_scan(library, start_app):
+    kim = library.pdf("Fiction/Kim.pdf")
+    client = start_app()
+    assert statuses(client) == {"Kim": "not_started"}
+
+    (library.root / "Fiction/Read").mkdir()
+    kim.rename(library.root / "Fiction/Read/Kim.pdf")
+    rescan(client)
+
+    assert statuses(client) == {"Kim": "finished"}
+
+
+def test_a_seeded_book_once_unmarked_stays_unmarked(library, start_app):
+    library.pdf("Fiction/Read/Kim.pdf")
+    client = start_app()
+    unmark_finished(client, Reader(client).ids["Kim"])
+
+    rescan(client)
+    assert statuses(client) == {"Kim": "not_started"}
+    assert statuses(start_app()) == {"Kim": "not_started"}
+
+
+def test_a_book_unmarked_by_hand_then_moved_into_a_read_folder_stays_unmarked(library, start_app):
+    kim = library.pdf("Fiction/Kim.pdf")
+    client = start_app()
+    kim_id = Reader(client).ids["Kim"]
+    mark_finished(client, kim_id)
+    unmark_finished(client, kim_id)
+
+    (library.root / "Fiction/Read").mkdir()
+    kim.rename(library.root / "Fiction/Read/Kim.pdf")
+    rescan(client)
+
+    assert statuses(client) == {"Kim": "not_started"}
+
+
+def test_moving_a_book_out_of_a_read_folder_leaves_it_finished(library, start_app):
+    kim = library.pdf("Fiction/Read/Kim.pdf")
+    client = start_app()
+
+    kim.rename(library.root / "Fiction/Kim.pdf")
+    rescan(client)
+
+    assert statuses(client) == {"Kim": "finished"}
+
+
+def test_a_file_replaced_in_a_read_folder_keeps_the_reader_s_unmarking(library, start_app):
+    library.pdf("Fiction/Read/Kim.pdf", pages=10, text="a poor scan")
+    client = start_app()
+    unmark_finished(client, Reader(client).ids["Kim"])
+
+    library.pdf("Fiction/Read/Kim.pdf", pages=12, text="a better scan")
+
+    assert statuses(start_app()) == {"Kim": "not_started"}
