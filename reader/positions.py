@@ -1,7 +1,7 @@
 """Reading Positions as the API sees them, and as the Reader State stores them (ADR 0005).
 
-Stored as `format` + `locator_type` + `locator_value`, never as a page column, so EPUB
-positions are a new row type later and not a schema change. The zoom is the viewer's
+Stored as `format` + `locator_type` + `locator_value`, never as a page column. The reader
+is PDF-only, so every Locator is a page in practice, but the typed schema stays (ADR 0005). The zoom is the viewer's
 named mode or an explicit percentage, never the scale it computed for one window size.
 """
 
@@ -62,7 +62,7 @@ def to_api(stored: StoredPosition) -> dict:
     value = stored.locator_value
     return {
         "format": stored.format,
-        # A page is a number; other Locators (an EPUB CFI, later) stay text.
+        # A page is a number; any other Locator type would stay text (ADR 0005).
         "locator": {"type": stored.locator_type, "value": int(value) if stored.locator_type == "page" else value},
         "zoom": stored.zoom if stored.zoom in ZOOM_MODES else float(stored.zoom),
         "scroll_ratio": stored.scroll_ratio,

@@ -12,6 +12,10 @@ The five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready
 
 Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
 
+## Scope
+
+The reader is PDF-only, on purpose and for good. EPUB support was dropped on 2026-12-11, and EPUBs are converted to PDF outside the reader. Don't add EPUB, epub.js, CFI Locators or any other format. The typed Locator stays as it is (ADR 0005). The phase roadmap is in `README.md`.
+
 ## Development
 
 Develop and test in WSL against generated sample libraries; never against the real library drive.
