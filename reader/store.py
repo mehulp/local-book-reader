@@ -129,6 +129,10 @@ class StoredBook:
     started: bool  # its Reading Position says it has really been read (see StoredPosition)
     finished: bool  # it carries a Finished mark
 
+    @property
+    def reading_status(self) -> str:
+        return reading_status(self.finished, self.started)
+
 
 @dataclass(frozen=True)
 class StoredPosition:

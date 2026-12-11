@@ -1,4 +1,5 @@
-"""Narrowing the Shelf down: its Categories, the Category filter and the search.
+"""Narrowing the Shelf down: its Categories, the Category filter, the search, and the
+Reading Status filter.
 
 A Book is in every Category one of its Book Files is in. Search is a case-insensitive
 substring match over what each of the Book's Book Files says about it: its Title, its
@@ -33,9 +34,13 @@ def category_counts(books: list[StoredBook]) -> list[tuple[str, int]]:
     return [(name, len(narrowed(books, name, None))) for name in categories(books)]
 
 
-def narrowed(books: list[StoredBook], category: str | None, search: str | None) -> list[StoredBook]:
-    """The Books in `category` that match `search`; either may be left out, and a blank
-    search matches everything."""
+def narrowed(
+    books: list[StoredBook], category: str | None, search: str | None, status: str | None = None
+) -> list[StoredBook]:
+    """The Books in `category` that match `search` and have the Reading Status `status`;
+    any may be left out, and a blank search matches everything."""
+    if status:
+        books = [book for book in books if book.reading_status == status]
     if category:
         wanted = category.casefold()
         books = [book for book in books if any(c.casefold() == wanted for c in book.categories)]

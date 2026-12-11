@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from reader import __version__, duplicates, moves, positions, reader_tabs, settings
-from reader.reading_status import reading_status
+from reader.reading_status import ReadingStatus
 from reader.book_facts import BookFacts, book_facts
 from reader.inspection import UnreadablePdf
 from reader.config import Config
@@ -176,9 +176,11 @@ def create_app(
     # Optionally narrowed to one Category, and to Books matching a search term. The total
     # is the whole Shelf's, so the page can say "12 of 179 Books".
     @app.get("/api/books")
-    def shelf(request: Request, category: str | None = None, search: str | None = None) -> dict:
+    def shelf(
+        request: Request, category: str | None = None, search: str | None = None, status: ReadingStatus | None = None
+    ) -> dict:
         everything = store_of(request).books_with_files()
-        books = [shelf_entry(book) for book in narrowed(everything, category, search)]
+        books = [shelf_entry(book) for book in narrowed(everything, category, search, status)]
         books.sort(key=lambda book: (book["title"].casefold(), book["book_id"]))
         return {"books": books, "total": len(everything)}
 
@@ -471,5 +473,5 @@ def shelf_entry(book: StoredBook) -> dict:
         "cover_url": f"/api/books/{book.book_id}/cover" + ("" if book.inspected else "?pending"),
         "content_url": f"/api/books/{book.book_id}/content",
         "position_url": f"/api/books/{book.book_id}/position",
-        "reading_status": reading_status(book.finished, book.started),
+        "reading_status": book.reading_status,
     }
