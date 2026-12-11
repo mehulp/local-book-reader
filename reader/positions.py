@@ -58,12 +58,16 @@ def timestamp(moment: datetime) -> str:
     return moment.astimezone(UTC).isoformat(timespec="milliseconds")
 
 
+def locator_to_api(locator_type: str, locator_value: str) -> dict:
+    """A stored Locator as the API gives it: a page is a number; any other Locator type
+    would stay text (ADR 0005)."""
+    return {"type": locator_type, "value": int(locator_value) if locator_type == "page" else locator_value}
+
+
 def to_api(stored: StoredPosition) -> dict:
-    value = stored.locator_value
     return {
         "format": stored.format,
-        # A page is a number; any other Locator type would stay text (ADR 0005).
-        "locator": {"type": stored.locator_type, "value": int(value) if stored.locator_type == "page" else value},
+        "locator": locator_to_api(stored.locator_type, stored.locator_value),
         "zoom": stored.zoom if stored.zoom in ZOOM_MODES else float(stored.zoom),
         "scroll_ratio": stored.scroll_ratio,
         "last_read_at": stored.last_read_at,

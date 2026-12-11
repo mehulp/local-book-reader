@@ -8,6 +8,7 @@ import { createShelfList } from "./shelf-list.js";
 import { createSettings } from "./settings.js";
 import { categoriesText, coverImage, deleteButton, finishedBadge, finishedToggle, pagesText } from "./book-parts.js";
 import { fetchReadingStatus, setFinished } from "./reading-status.js";
+import { createBookmarks } from "./bookmarks.js";
 
 const shelfSection = document.getElementById("shelf");
 const shelfStatus = document.getElementById("shelf-status");
@@ -54,7 +55,14 @@ const readerTabs = createReaderTabs({
     deleteBookButton.hidden = book === null;
     finishedBookButton.hidden = book === null;
     showFinishedButton();
+    bookmarks.show(book);
   },
+});
+const bookmarks = createBookmarks({
+  toggle: document.getElementById("bookmarks-toggle"),
+  panel: document.getElementById("bookmarks-panel"),
+  currentPage: () => readerTabs.currentPage(),
+  goToPage: (number) => readerTabs.goToPage(number),
 });
 let activeBook = null; // the active Reader Tab's Book; null on the Shelf
 

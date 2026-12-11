@@ -11,6 +11,8 @@
     <div id="tabs" class="tabs" role="tablist" aria-label="Reader Tabs">
       <button type="button" id="shelf-tab" class="tab shelf-tab" role="tab" aria-selected="true">Shelf</button>
     </div>
+    <button type="button" id="bookmarks-toggle" class="bar-button bookmarks-toggle" aria-controls="bookmarks-panel"
+            aria-expanded="false" hidden>Bookmarks</button>
     <button type="button" id="finished-book" class="bar-button finished-book" hidden>Mark as Finished</button>
     <button type="button" id="delete-book" class="bar-button delete-book" hidden>Delete Book</button>
   </header>
@@ -79,6 +81,21 @@
     </section>
     <section id="reader" aria-label="Reader" hidden>
       <div id="viewers"></div>
+      <aside id="bookmarks-panel" class="bookmarks-panel" aria-label="Bookmarks" hidden>
+        <h2 class="panel-heading">Bookmarks</h2>
+        <button type="button" id="bookmark-page" class="rescan">Bookmark this page</button>
+        <form id="bookmark-form" class="bookmark-form" hidden>
+          <label for="bookmark-label" class="field-label">Label</label>
+          <input id="bookmark-label" type="text" maxlength="120" autocomplete="off">
+          <div class="dialog-buttons">
+            <button type="button" id="bookmark-cancel" class="rescan">Cancel</button>
+            <button type="submit" class="rescan">Save</button>
+          </div>
+        </form>
+        <p id="bookmark-error" class="move-error" role="alert"></p>
+        <p id="bookmarks-empty" class="moved-empty">No Bookmarks yet.</p>
+        <ol id="bookmark-list" class="bookmark-list"></ol>
+      </aside>
       <div id="unreadable" class="unreadable" role="alert" hidden>
         <h2>This Book can't be opened</h2>
         <p>The PDF may be password-protected or damaged.</p>

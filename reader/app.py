@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from reader import __version__, duplicates, moves, positions, reader_tabs, settings
+from reader import __version__, bookmarks, duplicates, moves, positions, reader_tabs, settings
 from reader.reading_status import ReadingStatus
 from reader.book_facts import BookFacts, book_facts
 from reader.inspection import UnreadablePdf
@@ -277,6 +277,19 @@ def create_app(
         finished = request.method == "PUT"
         status = store_of(request).mark_current_finished(book_id, finished, positions.timestamp(clock()))
         return {"reading_status": status}
+
+    # A Reader Tab may still show a Book whose file was replaced in place: both act on the
+    # Book that stands for this one now.
+    @app.get("/api/books/{book_id}/bookmarks")
+    def book_bookmarks(book_id: str, request: Request) -> dict:
+        known_book(request, book_id)
+        return {"bookmarks": [bookmarks.to_api(saved) for saved in store_of(request).bookmarks(book_id)]}
+
+    @app.post("/api/books/{book_id}/bookmarks", status_code=201)
+    def add_bookmark(book_id: str, new: bookmarks.NewBookmark, request: Request) -> dict:
+        known_book(request, book_id)
+        added = store_of(request).add_bookmark(book_id, new.to_stored(clock()))
+        return {"bookmark": bookmarks.to_api(added)}
 
     @app.get("/api/continue-reading")
     def continue_reading(request: Request) -> dict:

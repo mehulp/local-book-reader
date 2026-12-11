@@ -88,6 +88,10 @@ _Avoid_: progress, state, tag
 The **Reading Status** of a **Book** the reader has marked as read. It stays until the reader unmarks it, whatever more is read, and unmarking keeps the **Reading Position**.
 _Avoid_: done, completed (the **Shelf** labels a **Finished** **Book** "Read", as the reader's old `Read` folders did)
 
+**Bookmark**:
+A page in a **Book** that the reader has saved, with a short label (by default "Page N"), to jump back to from the **Reader Tab**. Its address is a **Locator**, like a **Reading Position**'s, and it belongs to the **Book**, so it survives moves, renames and a **Missing Book**.
+_Avoid_: favourite, pin, marker
+
 **Reader Tab**:
 One **Book** open inside the reader window. A **Book** is open in at most one **Reader Tab**, and the set of open **Reader Tabs** comes back on the next launch.
 _Avoid_: window, session, pane

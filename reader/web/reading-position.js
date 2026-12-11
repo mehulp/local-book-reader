@@ -8,7 +8,10 @@
 //    (window hidden or closing, Book closed).
 // 4. Once the viewer has been open a minute, the next flush goes out even if nothing
 //    moved: a save that late tells the server the Book is started (see positions.py).
+// 5. Asking for the page being read, or jumping to a page (a Bookmark, #38), waits for
+//    the restore too; a jump is then saved like any other move.
 
+import { deferred } from "./deferred.js";
 import { stamped } from "./writer.js";
 
 const SAVE_INTERVAL_MS = 2000;
@@ -43,6 +46,7 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
   let timer = null;
   const openedAt = Date.now();
   let sentAfterAMinute = false;
+  const restored = deferred(); // settles once the saved place is restored
 
   app.initializedPromise.then(() => {
     app.eventBus.on("documentinit", restoreThenWatch, { once: true });
@@ -60,6 +64,12 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
     if (position) restore(app.pdfViewer, number, position);
     lastKnown = measure(app.pdfViewer);
     app.eventBus.on("updateviewarea", onViewChanged);
+    restored.resolve();
+  }
+
+  // This keeper's Book is still open in its viewer.
+  function stillShowing() {
+    return !stopped && app.pdfDocument === book;
   }
 
   function onViewChanged() {
@@ -68,10 +78,10 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
       app.eventBus.off("updateviewarea", onViewChanged);
       return;
     }
-    const current = measure(app.pdfViewer);
-    if (!current || samePosition(current, lastKnown)) return;
-    lastKnown = current;
-    unsent = current;
+    const now = measure(app.pdfViewer);
+    if (!now || samePosition(now, lastKnown)) return;
+    lastKnown = now;
+    unsent = now;
     const wait = lastSentAt + SAVE_INTERVAL_MS - Date.now();
     if (wait <= 0) send();
     else timer ??= setTimeout(send, wait);
@@ -104,6 +114,27 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
   }
 
   return {
+    // The page being read, once the saved place is restored; null if the viewer has gone.
+    async currentPage() {
+      await restored.promise;
+      if (!stillShowing()) return null;
+      return (measure(app.pdfViewer) ?? lastKnown)?.locator.value ?? null;
+    },
+    // Show the top of the page at the current zoom, once the saved place is restored,
+    // so the restore can't land after it (or a page-1 view be saved meanwhile).
+    async goToPage(number) {
+      await restored.promise;
+      if (!stillShowing()) return;
+      const target = clampPage(app.pdfViewer, number);
+      if (!isPlainVertical(app.pdfViewer)) {
+        app.pdfViewer.currentPageNumber = target; // the viewer's own way, in every other layout
+        return;
+      }
+      await loadPage(app, target);
+      if (!stillShowing()) return;
+      const page = app.pdfViewer.getPageView(target - 1).div;
+      app.pdfViewer.container.scrollTop += pageTop(app.pdfViewer, page);
+    },
     // The window is going away: send the latest position now, by beacon.
     flush() {
       send({ closing: true });
