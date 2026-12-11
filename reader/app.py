@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from reader import __version__, duplicates, moves, positions, reader_tabs, settings
+from reader.reading_status import reading_status
 from reader.book_facts import BookFacts, book_facts
 from reader.inspection import UnreadablePdf
 from reader.config import Config
@@ -258,6 +259,22 @@ def create_app(
 
         store.save_current_position(book_id, stored)
 
+    # Finished is set by hand only: PUT marks the Book Finished and DELETE clears the mark.
+    # Each, and GET, says what the Book's Reading Status is now. All three act on the Book
+    # that stands for this one now, as a Reader Tab may still show a Book whose file was
+    # replaced in place.
+    @app.get("/api/books/{book_id}/finished")
+    def finished_mark(book_id: str, request: Request) -> dict:
+        known_book(request, book_id)
+        return {"reading_status": store_of(request).current_reading_status(book_id)}
+
+    @app.api_route("/api/books/{book_id}/finished", methods=["PUT", "DELETE"])
+    def mark_finished(book_id: str, request: Request) -> dict:
+        known_book(request, book_id)
+        finished = request.method == "PUT"
+        status = store_of(request).mark_current_finished(book_id, finished, positions.timestamp(clock()))
+        return {"reading_status": status}
+
     @app.get("/api/continue-reading")
     def continue_reading(request: Request) -> dict:
         store = store_of(request)
@@ -454,4 +471,5 @@ def shelf_entry(book: StoredBook) -> dict:
         "cover_url": f"/api/books/{book.book_id}/cover" + ("" if book.inspected else "?pending"),
         "content_url": f"/api/books/{book.book_id}/content",
         "position_url": f"/api/books/{book.book_id}/position",
+        "reading_status": reading_status(book.finished, book.started),
     }

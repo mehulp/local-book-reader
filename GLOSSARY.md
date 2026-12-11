@@ -73,8 +73,16 @@ The address in a **Reading Position**: a page number. It is stored with its type
 _Avoid_: pointer, anchor
 
 **Continue Reading**:
-The row of **Books** the reader has actually started (their **Reading Position** has moved past the first page), most recently read first, pinned above the **Shelf**.
+The row of **Books** the reader has actually started (their **Reading Position** has moved past the first page) and not **Finished**, most recently read first, pinned above the **Shelf**.
 _Avoid_: recents, history
+
+**Reading Status**:
+Where the reader stands with a **Book** as a whole: Not started, Reading (started, as for **Continue Reading**) or **Finished**. Only **Finished** is set by hand; the other two are worked out.
+_Avoid_: progress, state, tag
+
+**Finished**:
+The **Reading Status** of a **Book** the reader has marked as read. It stays until the reader unmarks it, whatever more is read, and unmarking keeps the **Reading Position**.
+_Avoid_: done, completed (the **Shelf** labels a **Finished** **Book** "Read", as the reader's old `Read` folders did)
 
 **Reader Tab**:
 One **Book** open inside the reader window. A **Book** is open in at most one **Reader Tab**, and the set of open **Reader Tabs** comes back on the next launch.

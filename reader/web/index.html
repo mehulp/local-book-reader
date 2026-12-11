@@ -11,6 +11,7 @@
     <div id="tabs" class="tabs" role="tablist" aria-label="Reader Tabs">
       <button type="button" id="shelf-tab" class="tab shelf-tab" role="tab" aria-selected="true">Shelf</button>
     </div>
+    <button type="button" id="finished-book" class="bar-button finished-book" hidden>Mark as Finished</button>
     <button type="button" id="delete-book" class="bar-button delete-book" hidden>Delete Book</button>
   </header>
   <main>
@@ -53,7 +54,7 @@
             <th scope="col" data-sort="author"><button type="button">Author</button><span class="sort-arrow" aria-hidden="true"></span></th>
             <th scope="col">Category</th>
             <th scope="col" data-sort="pages"><button type="button">Pages</button><span class="sort-arrow" aria-hidden="true"></span></th>
-            <th scope="col" aria-label="Delete"></th>
+            <th scope="col" aria-label="Actions"></th>
           </tr>
         </thead>
         <tbody></tbody>
