@@ -6,7 +6,8 @@ import { createMoves } from "./moves.js";
 import { createDuplicates } from "./duplicates.js";
 import { createShelfList } from "./shelf-list.js";
 import { createSettings } from "./settings.js";
-import { categoriesText, coverImage, deleteButton, pagesText } from "./book-parts.js";
+import { categoriesText, coverImage, deleteButton, finishedToggle, pagesText, readBadge } from "./book-parts.js";
+import { setFinished } from "./reading-status.js";
 
 const shelfSection = document.getElementById("shelf");
 const shelfStatus = document.getElementById("shelf-status");
@@ -20,6 +21,10 @@ const VIEW_KEY = "local-book-reader.shelf-view"; // the chosen view, in the Edge
 const continueSection = document.getElementById("continue-reading");
 const continueList = document.getElementById("continue-books");
 const deleteBookButton = document.getElementById("delete-book");
+const finishedBookButton = document.getElementById("finished-book");
+// Which Books are Finished, as the latest Shelf load or mark said: the active Reader
+// Tab's toggle reads it, as its Book may be missing from a narrowed Shelf.
+const finishedBooks = new Set();
 let refreshes = 0; // Continue Reading loads so far; only the latest is shown
 let shelfLoads = 0; // Shelf loads so far; only the latest is shown
 let categoryLoads = 0; // Category list loads so far; only the latest is shown
@@ -46,6 +51,8 @@ const readerTabs = createReaderTabs({
   onActiveChanged: (book) => {
     activeBook = book;
     deleteBookButton.hidden = book === null;
+    finishedBookButton.hidden = book === null;
+    showFinishedButton();
   },
 });
 let activeBook = null; // the active Reader Tab's Book; null on the Shelf
@@ -69,12 +76,38 @@ const moves = createMoves({
 });
 const duplicates = createDuplicates({ moves, openBook: (book) => readerTabs.open(book) });
 deleteBookButton.addEventListener("click", () => activeBook && moves.askToDelete(activeBook));
+finishedBookButton.addEventListener(
+  "click",
+  () => activeBook && markFinished(activeBook, !finishedBooks.has(activeBook.book_id)),
+);
+
+function showFinishedButton() {
+  if (!activeBook) return;
+  const finished = finishedBooks.has(activeBook.book_id);
+  finishedBookButton.textContent = finished ? "Mark as not Finished" : "Mark as Finished";
+}
+
+// From the Reader Tab, a card, a list row or a Continue Reading card. The Shelf and
+// Continue Reading load again, so badges, toggles and the row all say what's true now.
+async function markFinished(book, finished) {
+  try {
+    await setFinished(book.book_id, finished);
+  } catch (error) {
+    shelfStatus.textContent = `Couldn't mark ${book.title} (${error.message}).`;
+    return;
+  }
+  if (finished) finishedBooks.add(book.book_id);
+  else finishedBooks.delete(book.book_id);
+  showFinishedButton();
+  reloadShelf();
+}
 
 // Cards or a list: a display preference, so kept in the browser, not the Reader State.
 const shelfList = createShelfList({
   table: bookTable,
   onOpen: (book) => readerTabs.open(book),
   onDelete: (book) => moves.askToDelete(book),
+  onToggleFinished: markFinished,
 });
 for (const [view, button] of Object.entries(viewButtons)) {
   button.addEventListener("click", () => {
@@ -210,7 +243,8 @@ function continueCard(entry) {
   button.addEventListener("click", () => readerTabs.open(entry));
 
   const item = document.createElement("li");
-  item.append(button);
+  item.className = "continue-item";
+  item.append(button, finishedToggle(entry, "finish-continue", markFinished));
   return item;
 }
 
@@ -221,6 +255,11 @@ function placeIn(entry) {
 
 function renderShelf({ books, total }, { category, search }) {
   const narrowed = Boolean(category || search);
+  for (const book of books) {
+    if (book.reading_status === "finished") finishedBooks.add(book.book_id);
+    else finishedBooks.delete(book.book_id);
+  }
+  showFinishedButton();
   bookList.replaceChildren(...books.map(bookCard));
   shelfList.render(books);
   shelfCount.textContent = narrowed ? `${books.length} of ${booksText(total)}` : booksText(total);
@@ -269,10 +308,12 @@ async function loadCategories() {
 function bookCard(book) {
   const cover = coverImage(book, "book-cover");
   const pages = pagesText(book);
+  const badge = readBadge(book);
   const details = document.createElement("span");
   details.className = "book-details";
   details.append(
     textSpan("book-title", book.title),
+    ...(badge ? [badge] : []),
     ...(book.author ? [textSpan("book-author", book.author)] : []),
     ...(pages ? [textSpan("book-pages", pages)] : []),
     textSpan("book-categories", categoriesText(book)),
@@ -285,11 +326,16 @@ function bookCard(book) {
   button.append(cover, details);
   button.addEventListener("click", () => readerTabs.open(book));
 
-  const remove = deleteButton(book, "delete-card", (chosen) => moves.askToDelete(chosen));
+  const actions = document.createElement("div");
+  actions.className = "card-actions";
+  actions.append(
+    finishedToggle(book, "finish-card", markFinished),
+    deleteButton(book, "delete-card", (chosen) => moves.askToDelete(chosen)),
+  );
 
   const item = document.createElement("li");
   item.className = "shelf-book";
-  item.append(button, remove);
+  item.append(button, actions);
   return item;
 }
 

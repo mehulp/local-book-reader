@@ -86,6 +86,15 @@ MIGRATIONS = [
     );
     CREATE INDEX moved_files_by_action ON moved_files (action_id);
     """,
+    # No row: never decided. 'cleared': the reader unmarked it, so seeding leaves it alone.
+    """
+    CREATE TABLE finished_marks (
+        book_id   TEXT PRIMARY KEY REFERENCES books (book_id),
+        state     TEXT NOT NULL CHECK (state IN ('finished', 'cleared')),
+        marked_by TEXT NOT NULL CHECK (marked_by IN ('reader', 'seeding')),
+        marked_at TEXT NOT NULL
+    );
+    """,
 ]
 
 _ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
@@ -115,6 +124,8 @@ class StoredBook:
     inspected: bool  # page count and Cover read (or found unreadable)
     page_count: int | None
     unreadable: bool
+    started: bool  # its Reading Position says it has really been read (see StoredPosition)
+    finished: bool  # it carries a Finished mark
 
 
 @dataclass(frozen=True)
@@ -185,8 +196,8 @@ class ReaderStateStore:
         deleted: a Book that loses all its files stays known.
 
         For each (old, new) pair in `carry_overs`, the new Book gets a copy of the old
-        one's Reading Position, and takes over its Reader Tab, unless it has its own. The
-        old Book, now Missing, keeps its position in case its content comes back."""
+        one's Reading Position and Finished mark, and takes over its Reader Tab, unless it
+        has its own. The old Book, now Missing, keeps them in case its content comes back."""
         with self._lock, self._db:
             self._db.execute("DELETE FROM book_files")
             self._db.executemany(
@@ -205,6 +216,11 @@ class ReaderStateStore:
                     " locator_value, zoom, scroll_ratio, last_read_at, writer, sequence, started)"
                     " SELECT ?, format, locator_type, locator_value, zoom, scroll_ratio,"
                     " last_read_at, writer, sequence, started FROM reading_positions WHERE book_id = ?",
+                    (new, old),
+                )
+                self._db.execute(
+                    "INSERT OR IGNORE INTO finished_marks (book_id, state, marked_by, marked_at)"
+                    " SELECT ?, state, marked_by, marked_at FROM finished_marks WHERE book_id = ?",
                     (new, old),
                 )
                 self._db.execute(
@@ -235,8 +251,11 @@ class ReaderStateStore:
     def _books_with_files(self, where: str, parameters: tuple = ()) -> list[StoredBook]:
         with self._lock:
             rows = self._db.execute(
-                "SELECT f.book_id, f.rel_path, f.category, b.inspected, b.page_count, b.unreadable"
-                " FROM book_files f JOIN books b USING (book_id) "
+                "SELECT f.book_id, f.rel_path, f.category, b.inspected, b.page_count, b.unreadable,"
+                " coalesce(p.started, 0), coalesce(m.state = 'finished', 0)"
+                " FROM book_files f JOIN books b USING (book_id)"
+                " LEFT JOIN reading_positions p USING (book_id)"
+                " LEFT JOIN finished_marks m USING (book_id) "
                 + where
                 + " ORDER BY f.book_id, f.rel_path COLLATE NOCASE",
                 parameters,
@@ -254,8 +273,10 @@ class ReaderStateStore:
                 inspected=bool(inspected),
                 page_count=page_count,
                 unreadable=bool(unreadable),
+                started=bool(started),
+                finished=bool(finished),
             )
-            for book_id, (paths, categories, (inspected, page_count, unreadable)) in grouped.items()
+            for book_id, (paths, categories, (inspected, page_count, unreadable, started, finished)) in grouped.items()
         ]
 
     def save_position(self, book_id: str, position: StoredPosition) -> None:
@@ -328,13 +349,30 @@ class ReaderStateStore:
             self.save_position(to_book_id, carried)
             return True
 
+    def mark_finished(self, book_id: str, finished: bool, now: str) -> tuple[bool, bool]:
+        """Mark the Book Finished, or clear its mark, by the reader's own hand. Its Reading
+        Position, and whether it was started, are left as they were. Returns whether it is
+        now (finished, started)."""
+        with self._lock, self._db:
+            self._db.execute(
+                "INSERT OR REPLACE INTO finished_marks (book_id, state, marked_by, marked_at)"
+                " VALUES (?, ?, 'reader', ?)",
+                (book_id, "finished" if finished else "cleared", now),
+            )
+            started = self._db.execute(
+                "SELECT started FROM reading_positions WHERE book_id = ?", (book_id,)
+            ).fetchone()
+        return finished, bool(started and started[0])
+
     def started_books(self, limit: int) -> list[str]:
-        """Started Books that are on the Shelf (they have a Book File), most recently read
-        first. Last-read times are ISO 8601 UTC in one format, so they sort as text."""
+        """Started Books that are on the Shelf (they have a Book File) and not Finished,
+        most recently read first. Last-read times are ISO 8601 UTC in one format, so they
+        sort as text."""
         with self._lock:
             rows = self._db.execute(
                 "SELECT book_id FROM reading_positions"
                 " WHERE started = 1 AND book_id IN (SELECT book_id FROM book_files)"
+                " AND book_id NOT IN (SELECT book_id FROM finished_marks WHERE state = 'finished')"
                 " ORDER BY last_read_at DESC, book_id LIMIT ?",
                 (limit,),
             ).fetchall()

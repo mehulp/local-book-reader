@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from reader import __version__, duplicates, moves, positions, reader_tabs, settings
+from reader.reading_status import reading_status
 from reader.book_facts import BookFacts, book_facts
 from reader.inspection import UnreadablePdf
 from reader.config import Config
@@ -258,6 +259,17 @@ def create_app(
 
         store.save_current_position(book_id, stored)
 
+    # Set by hand only; PUT marks the Book Finished and DELETE clears the mark. Both say
+    # what the Book's Reading Status is now.
+    @app.api_route("/api/books/{book_id}/finished", methods=["PUT", "DELETE"])
+    def finished_mark(book_id: str, request: Request) -> dict:
+        known_book(request, book_id)
+        store = store_of(request)
+        finished, started = store.mark_finished(
+            store.current_book_id(book_id), request.method == "PUT", positions.timestamp(clock())
+        )
+        return {"reading_status": reading_status(finished, started)}
+
     @app.get("/api/continue-reading")
     def continue_reading(request: Request) -> dict:
         store = store_of(request)
@@ -454,4 +466,5 @@ def shelf_entry(book: StoredBook) -> dict:
         "cover_url": f"/api/books/{book.book_id}/cover" + ("" if book.inspected else "?pending"),
         "content_url": f"/api/books/{book.book_id}/content",
         "position_url": f"/api/books/{book.book_id}/position",
+        "reading_status": reading_status(book.finished, book.started),
     }

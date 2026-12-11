@@ -4,7 +4,7 @@
 // The sort lives only as long as the page: each launch starts in the usual order. Books
 // that arrive during a Scan take their place in the current sort.
 
-import { categoriesText, coverImage, deleteButton, pagesText } from "./book-parts.js";
+import { categoriesText, coverImage, deleteButton, finishedToggle, pagesText, readBadge } from "./book-parts.js";
 
 const COMPARE = {
   title: (a, b) => compareText(a.title, b.title),
@@ -23,7 +23,7 @@ const UNSORTABLE = {
 // is hidden from it, and stays out of the heading button's name.
 const ARROWS = { ascending: "▲", descending: "▼", none: "" };
 
-export function createShelfList({ table, onOpen, onDelete }) {
+export function createShelfList({ table, onOpen, onDelete, onToggleFinished }) {
   const tbody = table.tBodies[0];
   let books = [];
   let sort = null; // { key, descending } once a heading has been clicked
@@ -73,6 +73,12 @@ export function createShelfList({ table, onOpen, onDelete }) {
     const title = document.createElement("th");
     title.scope = "row";
     title.append(open);
+    const badge = readBadge(book);
+    if (badge) title.append(badge);
+
+    const actions = document.createElement("td");
+    actions.className = "list-actions";
+    actions.append(finishedToggle(book, "finish-row", onToggleFinished), deleteButton(book, "delete-row", onDelete));
 
     const tr = document.createElement("tr");
     tr.dataset.bookId = book.book_id;
@@ -83,7 +89,7 @@ export function createShelfList({ table, onOpen, onDelete }) {
       cell(book.author ?? ""),
       cell(categoriesText(book)),
       cell(pagesText(book, { bare: true }) ?? "", "list-pages"),
-      cell(deleteButton(book, "delete-row", onDelete)),
+      actions,
     );
     return tr;
   }
