@@ -164,15 +164,22 @@ class StoredPosition:
     started: bool = False  # sticky: the Book has really been read, not just glanced at
 
 
+BOOKMARK_FIELDS = "format, locator_type, locator_value, label, note, created_at, updated_at"
+BOOKMARK_COLUMNS = f"bookmark_id, {BOOKMARK_FIELDS}"
+MAX_ROW_ID = 2**63 - 1  # SQLite's largest INTEGER: a bigger id names no Bookmark
+
+
 @dataclass(frozen=True)
 class StoredBookmark:
-    """A page saved in a Book, with a label: a typed Locator, never a bare page (ADR 0005)."""
+    """A page saved in a Book, with a label and a Note (plain text, maybe empty): a typed
+    Locator, never a bare page (ADR 0005)."""
 
     bookmark_id: int | None  # None until the store has kept it
     format: str
     locator_type: str
     locator_value: str
     label: str
+    note: str
     created_at: str  # ISO 8601, UTC
     updated_at: str
 
@@ -266,9 +273,7 @@ class ReaderStateStore:
                     (new, old),
                 )
                 self._db.execute(
-                    "INSERT INTO bookmarks (book_id, format, locator_type, locator_value, label, note,"
-                    " created_at, updated_at)"
-                    " SELECT ?, format, locator_type, locator_value, label, note, created_at, updated_at"
+                    f"INSERT INTO bookmarks (book_id, {BOOKMARK_FIELDS}) SELECT ?, {BOOKMARK_FIELDS}"
                     " FROM bookmarks WHERE book_id = ?"
                     " AND NOT EXISTS (SELECT 1 FROM bookmarks WHERE book_id = ?) ORDER BY bookmark_id",
                     (new, old, new),
@@ -446,19 +451,49 @@ class ReaderStateStore:
         with self._lock, self._db:
             book_id = self.current_book_id(book_id)
             bookmark_id = self._db.execute(
-                "INSERT INTO bookmarks (book_id, format, locator_type, locator_value, label, created_at, updated_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                f"INSERT INTO bookmarks (book_id, {BOOKMARK_FIELDS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     book_id,
                     bookmark.format,
                     bookmark.locator_type,
                     bookmark.locator_value,
                     bookmark.label,
+                    bookmark.note,
                     bookmark.created_at,
                     bookmark.updated_at,
                 ),
             ).lastrowid
         return dataclasses.replace(bookmark, bookmark_id=bookmark_id)
+
+    def edit_bookmark(
+        self, book_id: str, bookmark_id: int, apply_edit: Callable[[StoredBookmark], StoredBookmark]
+    ) -> StoredBookmark | None:
+        """Change the label and Note of a Bookmark of the Book that stands for this one now,
+        as `apply_edit` makes them from the stored Bookmark; its Locator stays. None: the
+        Book has no such Bookmark."""
+        with self._lock, self._db:
+            book_id = self.current_book_id(book_id)
+            stored = self._bookmark(book_id, bookmark_id)
+            if stored is None:
+                return None
+            edited = apply_edit(stored)
+            self._db.execute(
+                "UPDATE bookmarks SET label = ?, note = ?, updated_at = ? WHERE bookmark_id = ?",
+                (edited.label, edited.note, edited.updated_at, bookmark_id),
+            )
+            return dataclasses.replace(stored, label=edited.label, note=edited.note, updated_at=edited.updated_at)
+
+    def delete_bookmark(self, book_id: str, bookmark_id: int) -> bool:
+        """Delete a Bookmark of the Book that stands for this one now; False if it has none
+        such."""
+        if not 0 < bookmark_id <= MAX_ROW_ID:
+            return False
+        with self._lock, self._db:
+            book_id = self.current_book_id(book_id)
+            deleted = self._db.execute(
+                "DELETE FROM bookmarks WHERE book_id = ? AND bookmark_id = ?", (book_id, bookmark_id)
+            )
+            return deleted.rowcount > 0
 
     def bookmarks(self, book_id: str) -> list[StoredBookmark]:
         """The Bookmarks of the Book that stands for this one now, by page, then in the
@@ -466,13 +501,22 @@ class ReaderStateStore:
         with self._lock:
             book_id = self.current_book_id(book_id)
             rows = self._db.execute(
-                "SELECT bookmark_id, format, locator_type, locator_value, label, created_at, updated_at"
+                f"SELECT {BOOKMARK_COLUMNS}"
                 " FROM bookmarks WHERE book_id = ?"
                 " ORDER BY CASE locator_type WHEN 'page' THEN CAST(locator_value AS INTEGER) END,"
                 " created_at, bookmark_id",
                 (book_id,),
             ).fetchall()
         return [StoredBookmark(*row) for row in rows]
+
+    def _bookmark(self, book_id: str, bookmark_id: int) -> StoredBookmark | None:
+        if not 0 < bookmark_id <= MAX_ROW_ID:
+            return None
+        row = self._db.execute(
+            f"SELECT {BOOKMARK_COLUMNS} FROM bookmarks WHERE book_id = ? AND bookmark_id = ?",
+            (book_id, bookmark_id),
+        ).fetchone()
+        return StoredBookmark(*row) if row else None
 
     def started_books(self, limit: int) -> list[str]:
         """Started Books that are on the Shelf (they have a Book File) and not Finished,
