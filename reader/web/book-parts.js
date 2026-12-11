@@ -1,5 +1,5 @@
 // What a Book's card and its row in the list (#26) both show: its Cover, its Categories,
-// its page count, a "Read" badge, and the Finished and Delete buttons. Kept in one place
+// its page count, a "Read" badge when Finished, and the Finished and Delete buttons. Kept in one place
 // so the views can't drift.
 
 export function coverImage(book, className) {
@@ -35,24 +35,28 @@ export function deleteButton(book, className, onDelete) {
   return remove;
 }
 
-// A subtle mark on a Finished Book; nothing on any other.
-export function readBadge(book) {
-  if (book.reading_status !== "finished") return null;
+export function isFinished(book) {
+  return book.reading_status === "finished";
+}
+
+// A subtle "Read" on a Finished Book; nothing on any other.
+export function finishedBadge(book) {
+  if (!isFinished(book)) return null;
   const badge = document.createElement("span");
-  badge.className = "read-badge";
+  badge.className = "finished-badge";
   badge.textContent = "Read";
   return badge;
 }
 
 // Shown on hover or focus, like Delete. Marks the Book Finished, or clears the mark:
-// `onToggle(book, finished)` says which.
+// `onToggle(book, finished)` says which. Its name starts with what it shows.
 export function finishedToggle(book, className, onToggle) {
-  const finished = book.reading_status === "finished";
+  const finished = isFinished(book);
   const toggle = document.createElement("button");
   toggle.type = "button";
   toggle.className = `quiet-finish ${className}`;
-  toggle.textContent = finished ? "Unmark" : "Mark Finished";
-  toggle.setAttribute("aria-label", `Mark ${book.title} as ${finished ? "not Finished" : "Finished"}`);
+  toggle.textContent = finished ? "Mark as not Finished" : "Mark as Finished";
+  toggle.setAttribute("aria-label", `${toggle.textContent}: ${book.title}`);
   toggle.addEventListener("click", () => onToggle(book, !finished));
   return toggle;
 }

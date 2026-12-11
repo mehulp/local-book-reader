@@ -179,7 +179,7 @@ def test_the_keyboard_reaches_each_row_and_enter_opens_its_book(page: Page, libr
     page.keyboard.press("Tab")  # past the last heading, to the first row's Title
     expect(shelf_table(page).get_by_role("button", name="Kim", exact=True)).to_be_focused()
     page.keyboard.press("Tab")  # its Finished toggle (#35)
-    expect(shelf_table(page).get_by_role("button", name="Mark Kim as Finished", exact=True)).to_be_focused()
+    expect(shelf_table(page).get_by_role("button", name="Mark as Finished: Kim", exact=True)).to_be_focused()
     page.keyboard.press("Tab")  # its Delete button
     expect(shelf_table(page).get_by_role("button", name="Delete Kim", exact=True)).to_be_focused()
     page.keyboard.press("Tab")

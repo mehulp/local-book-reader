@@ -57,15 +57,74 @@ def test_books_are_marked_and_unmarked_from_cards_rows_and_continue_reading_with
 ):
     page.goto(build(library, page, serve))
 
-    continue_reading(page).get_by_role("button", name="Mark Kim as Finished", exact=True).click()
+    continue_reading(page).get_by_role("button", name="Mark as Finished: Kim", exact=True).click()
     expect(continue_card(page, "Kim")).to_have_count(0)
     expect(read_badge(page, "Kim")).to_be_visible()
 
-    page.locator("#books").get_by_role("button", name="Mark Kim as not Finished", exact=True).click()
+    page.locator("#books").get_by_role("button", name="Mark as not Finished: Kim", exact=True).click()
     expect(read_badge(page, "Kim")).to_have_count(0)
     expect(continue_card(page, "Kim")).to_be_visible()
 
     page.get_by_role("button", name="List", exact=True).click()
-    list_row(page, "Shogun").get_by_role("button", name="Mark Shogun as Finished", exact=True).click()
+    list_row(page, "Shogun").get_by_role("button", name="Mark as Finished: Shogun", exact=True).click()
     expect(list_row(page, "Shogun").get_by_text("Read", exact=True)).to_be_visible()
-    expect(list_row(page, "Shogun").get_by_role("button", name="Mark Shogun as not Finished", exact=True)).to_be_attached()
+    expect(list_row(page, "Shogun").get_by_role("button", name="Mark as not Finished: Shogun", exact=True)).to_be_attached()
+
+
+def test_each_toggle_shows_on_hover_and_says_what_it_does(page: Page, library, serve):
+    page.goto(build(library, page, serve))
+    card_toggle = page.locator("#books").get_by_role("button", name="Mark as Finished: Kim", exact=True)
+    continue_toggle = continue_reading(page).get_by_role("button", name="Mark as Finished: Kim", exact=True)
+
+    expect(card_toggle).to_have_css("opacity", "0")
+    expect(card_toggle).to_have_text("Mark as Finished")
+    shelf_card(page, "Kim").hover()
+    expect(card_toggle).to_have_css("opacity", "1")
+    expect(continue_toggle).to_have_css("opacity", "0")
+    continue_card(page, "Kim").hover()
+    expect(continue_toggle).to_have_css("opacity", "1")
+
+    page.get_by_role("button", name="List", exact=True).click()
+    row_toggle = list_row(page, "Kim").get_by_role("button", name="Mark as Finished: Kim", exact=True)
+    expect(row_toggle).to_have_css("opacity", "0")
+    list_row(page, "Kim").hover()
+    expect(row_toggle).to_have_css("opacity", "1")
+    row_toggle.click()
+    expect(list_row(page, "Kim").get_by_role("button", name="Mark as not Finished: Kim")).to_have_text(
+        "Mark as not Finished"
+    )
+
+
+def test_the_reader_tab_says_what_is_true_of_a_book_whose_file_was_replaced(page: Page, library, serve):
+    library.pdf("Fiction/Kim.pdf", pages=3, text="a poor scan")
+    base_url = serve()
+    old = page.request.get(f"{base_url}/api/books").json()["books"][0]["book_id"]
+    page.goto(base_url)
+    open_book(page, "Kim")
+    show_shelf(page)
+
+    library.pdf("Fiction/Kim.pdf", pages=3, text="a better scan")
+    page.get_by_role("button", name="Rescan", exact=True).click()
+    expect(page.locator(f'#books [data-book-id="{old}"]')).to_have_count(0)  # the new Book's card
+    page.locator("#books").get_by_role("button", name="Mark as Finished: Kim", exact=True).click()
+    expect(read_badge(page, "Kim")).to_be_visible()
+
+    reader_tab(page, "Kim").click()
+    expect(page.get_by_role("button", name="Mark as not Finished", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Mark as not Finished", exact=True).click()
+    expect(page.get_by_role("button", name="Mark as Finished", exact=True)).to_be_visible()
+    show_shelf(page)
+    expect(read_badge(page, "Kim")).to_have_count(0)
+
+
+def test_a_restored_tab_says_its_book_is_finished(page: Page, library, serve):
+    base_url = build(library, page, serve)
+    kim = next(b for b in page.request.get(f"{base_url}/api/books").json()["books"] if b["title"] == "Kim")
+    assert page.request.put(f"{base_url}/api/books/{kim['book_id']}/finished").ok
+    tabs = {"book_ids": [kim["book_id"]], "active": kim["book_id"], "writer": "test", "sequence": 1}
+    assert page.request.put(f"{base_url}/api/reader-tabs", data=tabs).ok
+
+    page.goto(base_url)
+
+    expect(reader_tab(page, "Kim")).to_have_attribute("aria-selected", "true")
+    expect(page.get_by_role("button", name="Mark as not Finished", exact=True)).to_be_visible()

@@ -4,7 +4,7 @@
 // The sort lives only as long as the page: each launch starts in the usual order. Books
 // that arrive during a Scan take their place in the current sort.
 
-import { categoriesText, coverImage, deleteButton, finishedToggle, pagesText, readBadge } from "./book-parts.js";
+import { categoriesText, coverImage, deleteButton, finishedBadge, finishedToggle, pagesText } from "./book-parts.js";
 
 const COMPARE = {
   title: (a, b) => compareText(a.title, b.title),
@@ -73,7 +73,7 @@ export function createShelfList({ table, onOpen, onDelete, onToggleFinished }) {
     const title = document.createElement("th");
     title.scope = "row";
     title.append(open);
-    const badge = readBadge(book);
+    const badge = finishedBadge(book);
     if (badge) title.append(badge);
 
     const actions = document.createElement("td");

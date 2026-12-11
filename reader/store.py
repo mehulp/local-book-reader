@@ -12,6 +12,8 @@ import dataclasses
 from dataclasses import dataclass
 from pathlib import Path
 
+from reader.reading_status import reading_status
+
 # Append only: each entry migrates the schema from version N to N + 1.
 MIGRATIONS = [
     """
@@ -349,20 +351,35 @@ class ReaderStateStore:
             self.save_position(to_book_id, carried)
             return True
 
-    def mark_finished(self, book_id: str, finished: bool, now: str) -> tuple[bool, bool]:
-        """Mark the Book Finished, or clear its mark, by the reader's own hand. Its Reading
-        Position, and whether it was started, are left as they were. Returns whether it is
-        now (finished, started)."""
+    def mark_current_finished(self, book_id: str, finished: bool, now: str) -> str:
+        """Mark the Book that stands for this one now (see current_book_id) Finished, or
+        clear its mark, by the reader's own hand: in one step with finding it, so a scan's
+        carry-over can't land in between and leave the mark on a Missing Book. Marking it
+        the same way again changes nothing, not even when it was marked. Its Reading
+        Position, and whether it was started, are left as they were. Returns its Reading
+        Status now."""
         with self._lock, self._db:
+            book_id = self.current_book_id(book_id)
             self._db.execute(
-                "INSERT OR REPLACE INTO finished_marks (book_id, state, marked_by, marked_at)"
-                " VALUES (?, ?, 'reader', ?)",
+                "INSERT INTO finished_marks (book_id, state, marked_by, marked_at) VALUES (?, ?, 'reader', ?)"
+                " ON CONFLICT (book_id) DO UPDATE SET"
+                " state = excluded.state, marked_by = excluded.marked_by, marked_at = excluded.marked_at"
+                " WHERE finished_marks.state != excluded.state",
                 (book_id, "finished" if finished else "cleared", now),
             )
-            started = self._db.execute(
-                "SELECT started FROM reading_positions WHERE book_id = ?", (book_id,)
+            return self.current_reading_status(book_id)
+
+    def current_reading_status(self, book_id: str) -> str:
+        """The Reading Status of the Book that stands for this one now (see current_book_id)."""
+        with self._lock:
+            book_id = self.current_book_id(book_id)
+            finished = self._db.execute(
+                "SELECT 1 FROM finished_marks WHERE book_id = ? AND state = 'finished'", (book_id,)
             ).fetchone()
-        return finished, bool(started and started[0])
+            started = self._db.execute(
+                "SELECT 1 FROM reading_positions WHERE book_id = ? AND started = 1", (book_id,)
+            ).fetchone()
+        return reading_status(bool(finished), bool(started))
 
     def started_books(self, limit: int) -> list[str]:
         """Started Books that are on the Shelf (they have a Book File) and not Finished,

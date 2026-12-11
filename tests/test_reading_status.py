@@ -168,3 +168,51 @@ def test_books_started_before_phase_3_are_reading(library, config, start_app):
 
     assert statuses(reader.client) == {"Kim": "reading", "Shogun": "not_started"}
     assert reader.continue_reading() == ["Kim"]
+
+
+def test_a_book_stays_reading_after_it_falls_out_of_continue_reading(library, start_app, clock):
+    titles = [f"Book {number:02}" for number in range(1, 14)]
+    for title in titles:
+        library.pdf(f"Fiction/{title}.pdf", pages=5)
+    reader = Reader(start_app(clock))
+    for title in titles:
+        clock.advance(seconds=5)
+        reader.read(title, 2)
+
+    assert "Book 01" not in reader.continue_reading()
+    assert statuses(reader.client)["Book 01"] == "reading"
+
+
+def test_a_book_read_on_page_1_for_a_minute_is_reading(library, start_app, clock):
+    library.pdf("Fiction/Kim.pdf", pages=10)
+    reader = Reader(start_app(clock))
+    reader.open_book("Kim")
+
+    clock.advance(seconds=59)
+    reader.read("Kim", 1, scroll_ratio=0.5)
+    assert statuses(reader.client) == {"Kim": "not_started"}
+    clock.advance(seconds=1)
+    reader.read("Kim", 1, scroll_ratio=0.6)
+    assert statuses(reader.client) == {"Kim": "reading"}
+
+
+def status_of(client, book_id: str) -> str:
+    response = client.get(f"/api/books/{book_id}/finished")
+    assert response.status_code == 200
+    return response.json()["reading_status"]
+
+
+def test_a_tab_still_showing_a_replaced_file_reads_and_marks_the_book_that_replaced_it(library, start_app):
+    library.pdf("Fiction/Kim.pdf", pages=10, text="a poor scan")
+    client = start_app()
+    old = Reader(client).ids["Kim"]
+    assert status_of(client, old) == "not_started"
+    mark_finished(client, old)
+
+    library.pdf("Fiction/Kim.pdf", pages=12, text="a better scan")
+    client = start_app()
+
+    assert status_of(client, old) == "finished"  # the old Book ID, as an open tab still has it
+    assert unmark_finished(client, old) == {"reading_status": "not_started"}
+    assert statuses(client) == {"Kim": "not_started"}
+    assert client.get("/api/books/not-a-book/finished").status_code == 404

@@ -259,16 +259,21 @@ def create_app(
 
         store.save_current_position(book_id, stored)
 
-    # Set by hand only; PUT marks the Book Finished and DELETE clears the mark. Both say
-    # what the Book's Reading Status is now.
-    @app.api_route("/api/books/{book_id}/finished", methods=["PUT", "DELETE"])
+    # Finished is set by hand only: PUT marks the Book Finished and DELETE clears the mark.
+    # Each, and GET, says what the Book's Reading Status is now. All three act on the Book
+    # that stands for this one now, as a Reader Tab may still show a Book whose file was
+    # replaced in place.
+    @app.get("/api/books/{book_id}/finished")
     def finished_mark(book_id: str, request: Request) -> dict:
         known_book(request, book_id)
-        store = store_of(request)
-        finished, started = store.mark_finished(
-            store.current_book_id(book_id), request.method == "PUT", positions.timestamp(clock())
-        )
-        return {"reading_status": reading_status(finished, started)}
+        return {"reading_status": store_of(request).current_reading_status(book_id)}
+
+    @app.api_route("/api/books/{book_id}/finished", methods=["PUT", "DELETE"])
+    def mark_finished(book_id: str, request: Request) -> dict:
+        known_book(request, book_id)
+        finished = request.method == "PUT"
+        status = store_of(request).mark_current_finished(book_id, finished, positions.timestamp(clock()))
+        return {"reading_status": status}
 
     @app.get("/api/continue-reading")
     def continue_reading(request: Request) -> dict:
