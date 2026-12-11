@@ -294,8 +294,8 @@ def create_app(
     @app.put("/api/books/{book_id}/bookmarks/{bookmark_id}")
     def edit_bookmark(book_id: str, bookmark_id: int, edit: bookmarks.BookmarkEdit, request: Request) -> dict:
         known_book(request, book_id)
-        now = positions.timestamp(clock())
-        edited = store_of(request).edit_bookmark(book_id, bookmark_id, edit.label_at, edit.note, now)
+        now = clock()
+        edited = store_of(request).edit_bookmark(book_id, bookmark_id, lambda stored: edit.applied_to(stored, now))
         if edited is None:
             raise HTTPException(status_code=404, detail="No such Bookmark")
         return {"bookmark": bookmarks.to_api(edited)}

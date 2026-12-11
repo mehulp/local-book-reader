@@ -93,7 +93,7 @@ A page in a **Book** that the reader has saved, with a short label (by default "
 _Avoid_: favourite, pin, marker
 
 **Note**:
-The plain text on a **Bookmark**: what struck the reader on that page, as long as they need (up to 20,000 characters), with no formatting. It is optional, not a separate kind of thing: a **Bookmark** without one has an empty **Note**. Deleting a **Bookmark** deletes its **Note**, so the reader is asked first.
+The plain text on a **Bookmark**: what struck the reader on that page, as long as they need (up to 20,000 characters), kept as written, with no formatting. It is optional, not a separate kind of thing: a **Bookmark** without one has an empty **Note**. Deleting a **Bookmark** that has a **Note** deletes the **Note** too, so the reader is asked first; one without is deleted at once.
 _Avoid_: annotation, comment, highlight
 
 **Reader Tab**:

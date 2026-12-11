@@ -2,20 +2,22 @@
 and maybe a Note.
 
 A Bookmark's Locator is typed, as a Reading Position's is (ADR 0005), and fixed once it
-is made. Without a label, it is labelled by its page. A Note is plain text: no rich text
-or Markdown, and empty for none.
+is made. Without a label, it is labelled by its page. A Note is plain text, kept as it
+was written: no rich text or Markdown, and empty for none.
 """
 
+import dataclasses
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, StringConstraints
 
 from reader.positions import PageLocator, locator_to_api, timestamp
 from reader.store import StoredBookmark
 
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
-Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=20_000)]
+# Not trimmed: a Note's indentation and line breaks are the reader's. Only whitespace: none.
+Note = Annotated[str, StringConstraints(max_length=20_000), AfterValidator(lambda note: note if note.strip() else "")]
 
 
 class NewBookmark(BaseModel):
@@ -40,19 +42,26 @@ class NewBookmark(BaseModel):
 
 
 class BookmarkEdit(BaseModel):
-    """A Bookmark's label and Note, as they now are; never its Locator, which stays fixed."""
+    """A new label or Note for a Bookmark; what isn't sent stays as it was. Never its
+    Locator, which stays fixed."""
 
     model_config = ConfigDict(extra="forbid")  # a Locator sent along is refused, not ignored
 
-    label: Label | None = None  # None: "Page N"
+    label: Label | None = None  # null: "Page N"
     note: Note = ""
 
-    def label_at(self, locator_value: str) -> str:
-        """The label for a Bookmark at this (stored) page."""
-        return label_or_page(self.label, int(locator_value))
+    def applied_to(self, stored: StoredBookmark, now: datetime) -> StoredBookmark:
+        """The Bookmark after this edit; its last-changed time moves only if something did."""
+        sent = self.model_fields_set
+        label = label_or_page(self.label, stored.locator_value) if "label" in sent else stored.label
+        note = self.note if "note" in sent else stored.note
+        if (label, note) == (stored.label, stored.note):
+            return stored
+        return dataclasses.replace(stored, label=label, note=note, updated_at=timestamp(now))
 
 
-def label_or_page(label: str | None, page: int) -> str:
+def label_or_page(label: str | None, page: int | str) -> str:
+    """A Bookmark left without a label is labelled by its page (its Locator's value)."""
     return label if label is not None else f"Page {page}"
 
 

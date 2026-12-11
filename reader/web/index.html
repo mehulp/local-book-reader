@@ -91,7 +91,7 @@
           <textarea id="bookmark-note" rows="5" maxlength="20000"></textarea>
           <div class="dialog-buttons">
             <button type="button" id="bookmark-cancel" class="rescan">Cancel</button>
-            <button type="submit" class="rescan">Save</button>
+            <button type="submit" id="bookmark-save" class="rescan">Save</button>
           </div>
         </form>
         <p id="bookmark-error" class="move-error" role="alert"></p>
@@ -104,14 +104,26 @@
       </div>
     </section>
   </main>
-  <dialog id="bookmark-delete-dialog" class="move-dialog" aria-labelledby="bookmark-delete-heading">
-    <h2 id="bookmark-delete-heading">Delete this Bookmark?</h2>
-    <p>Its Note goes with it:</p>
-    <blockquote id="bookmark-delete-note" class="bookmark-delete-note"></blockquote>
-    <div class="dialog-buttons">
-      <button type="button" id="bookmark-delete-cancel" class="rescan">Cancel</button>
-      <button type="button" id="bookmark-delete-confirm" class="rescan danger">Delete</button>
-    </div>
+  <dialog id="bookmark-delete-dialog" class="bookmark-dialog" aria-labelledby="bookmark-delete-heading">
+    <form method="dialog">
+      <h2 id="bookmark-delete-heading">Delete this Bookmark?</h2>
+      <p>Its Note goes with it:</p>
+      <blockquote id="bookmark-delete-note" class="bookmark-delete-note"></blockquote>
+      <div class="dialog-buttons">
+        <button value="cancel" class="rescan">Cancel</button>
+        <button value="confirm" class="rescan danger">Delete</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="bookmark-discard-dialog" class="bookmark-dialog" aria-labelledby="bookmark-discard-heading">
+    <form method="dialog">
+      <h2 id="bookmark-discard-heading">Discard your changes?</h2>
+      <p>The Bookmark you're editing hasn't been saved.</p>
+      <div class="dialog-buttons">
+        <button value="cancel" class="rescan">Keep editing</button>
+        <button value="confirm" class="rescan danger">Discard</button>
+      </div>
+    </form>
   </dialog>
   <dialog id="move-dialog" class="move-dialog" aria-labelledby="move-dialog-heading">
     <h2 id="move-dialog-heading"></h2>

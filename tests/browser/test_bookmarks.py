@@ -248,3 +248,100 @@ def test_a_bare_bookmark_is_deleted_at_once_and_one_with_a_note_asks_first(page:
     expect(bookmark_rows(page)).to_have_count(0)
     expect(panel(page)).to_contain_text("No Bookmarks yet.")
     expect(panel(page).get_by_role("button", name="Bookmark this page")).to_be_focused()
+
+
+def bookmark_with_note(page: Page, base_url: str, title: str, number: int, label: str, note: str) -> None:
+    book = next(book for book in page.request.get(f"{base_url}/api/books").json()["books"] if book["title"] == title)
+    body = {"format": "pdf", "locator": {"type": "page", "value": number}, "label": label, "note": note}
+    assert page.request.post(f"{base_url}/api/books/{book['book_id']}/bookmarks", data=body).ok
+
+
+def test_an_unsaved_edit_outlasts_a_reload_of_the_list_the_panel_closing_and_a_tab_switch(
+    page: Page, library, serve
+):
+    library.pdf("Fiction/Kim.pdf", pages=10)
+    library.pdf("Fiction/Amy.pdf", pages=10)
+    base_url = serve()
+    bookmark(page, base_url, "Kim", 2, "Bare")
+    bookmark_with_note(page, base_url, "Kim", 7, "The lama", "A Note")
+    page.goto(base_url)
+    open_book(page, "Amy")
+    open_book(page, "Kim")
+    open_panel(page)
+    note = panel(page).get_by_role("textbox", name="Note")
+
+    panel(page).get_by_role("button", name="Edit The lama").click()
+    note.fill("Changed, not saved yet")
+    panel(page).get_by_role("button", name="Delete Bare").click()
+    expect(panel(page).get_by_role("button", name="Delete Bare")).to_have_count(0)
+    expect(note).to_have_value("Changed, not saved yet")
+
+    page.get_by_role("button", name="Bookmarks", exact=True).click()
+    open_panel(page)
+    expect(note).to_have_value("Changed, not saved yet")
+
+    reader_tab(page, "Amy").click()
+    expect(note).to_be_hidden()
+    expect(panel(page)).to_contain_text("No Bookmarks yet.")
+    reader_tab(page, "Kim").click()
+    expect(note).to_have_value("Changed, not saved yet")
+    panel(page).get_by_role("button", name="Save").click()
+    expect(bookmark_rows(page)).to_have_text([re.compile(r"The lama\s*Changed, not saved yet")])
+
+
+def test_editing_another_bookmark_asks_before_discarding_changes(page: Page, library, serve):
+    library.pdf("Fiction/Kim.pdf", pages=10)
+    base_url = serve()
+    bookmark(page, base_url, "Kim", 2, "Bare")
+    bookmark_with_note(page, base_url, "Kim", 7, "The lama", "A Note")
+    page.goto(base_url)
+    open_book(page, "Kim")
+    open_panel(page)
+    label = panel(page).get_by_role("textbox", name="Label")
+    discard = page.get_by_role("dialog", name="Discard your changes?")
+
+    panel(page).get_by_role("button", name="Edit Bare").click()
+    panel(page).get_by_role("button", name="Edit The lama").click()  # nothing changed: no question
+    expect(label).to_have_value("The lama")
+
+    panel(page).get_by_role("textbox", name="Note").fill("Changed")
+    panel(page).get_by_role("button", name="Edit Bare").click()
+    discard.get_by_role("button", name="Keep editing").click()
+    expect(discard).to_be_hidden()
+    expect(panel(page).get_by_role("textbox", name="Note")).to_have_value("Changed")
+
+    panel(page).get_by_role("button", name="Edit Bare").click()
+    discard.get_by_role("button", name="Discard").click()
+    expect(label).to_have_value("Bare")
+    expect(panel(page).get_by_role("textbox", name="Note")).to_have_value("")
+
+
+def test_a_delete_that_fails_keeps_the_bookmark_and_the_open_edit(page: Page, library, serve):
+    library.pdf("Fiction/Kim.pdf", pages=10)
+    base_url = serve()
+    bookmark(page, base_url, "Kim", 2, "Bare")
+    bookmark(page, base_url, "Kim", 7, "The lama")
+    page.goto(base_url)
+    open_book(page, "Kim")
+    open_panel(page)
+    page.route("**/bookmarks/*", lambda route: route.abort() if route.request.method == "DELETE" else route.fallback())
+
+    panel(page).get_by_role("button", name="Edit The lama").click()
+    panel(page).get_by_role("textbox", name="Note").fill("Half written")
+    panel(page).get_by_role("button", name="Delete Bare").click()
+
+    expect(panel(page)).to_contain_text("Couldn't delete the Bookmark")
+    expect(panel(page).get_by_role("button", name="Bare, page 2")).to_be_visible()
+    expect(panel(page).get_by_role("textbox", name="Note")).to_have_value("Half written")
+
+
+def test_a_rows_name_carries_the_first_line_of_its_note(page: Page, library, serve):
+    library.pdf("Fiction/Kim.pdf", pages=10)
+    base_url = serve()
+    bookmark_with_note(page, base_url, "Kim", 7, "The lama", "\r\n  He seeks the River.\r\nKim follows.")
+    page.goto(base_url)
+    open_book(page, "Kim")
+    open_panel(page)
+
+    expect(panel(page).get_by_role("button", name="The lama, page 7: He seeks the River.", exact=True)).to_be_visible()
+    expect(bookmark_rows(page)).not_to_contain_text("Kim follows")

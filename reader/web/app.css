@@ -322,10 +322,10 @@ main { flex: 1; min-height: 0; position: relative; }
 .move-notice[hidden] { display: none; }
 .link-button { font: inherit; border: 0; background: none; color: var(--accent); cursor: pointer; padding: 0 4px; }
 
-.move-dialog { max-width: 40rem; border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px; }
-.move-dialog::backdrop { background: rgb(0 0 0 / 0.3); }
-.move-dialog h2 { font-size: 17px; margin: 0 0 8px; }
-.move-dialog p { color: var(--muted); margin: 0 0 12px; font-size: 14px; }
+.move-dialog, .bookmark-dialog { max-width: 40rem; border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px; }
+.move-dialog::backdrop, .bookmark-dialog::backdrop { background: rgb(0 0 0 / 0.3); }
+.move-dialog h2, .bookmark-dialog h2 { font-size: 17px; margin: 0 0 8px; }
+.move-dialog p, .bookmark-dialog p { color: var(--muted); margin: 0 0 12px; font-size: 14px; }
 .move-list { margin: 0 0 12px; padding-left: 18px; font-size: 14px; }
 .move-list li { margin-bottom: 8px; overflow-wrap: anywhere; }
 .moved-paths { display: block; margin: 4px 0 6px; font-family: Consolas, monospace; font-size: 13px; }
