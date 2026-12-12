@@ -1,11 +1,13 @@
 """What the launcher and the UI rely on to look after the server: who it is, whether the
-Library drive is there, and how it's asked to stop."""
+Library drive is there, how it's asked to stop, and Background Mode (ADR 0007)."""
+
+import time
 
 from fastapi.testclient import TestClient
 
 from reader import __version__
 from reader.app import create_app
-from tests.conftest import LOCAL, scan_finished
+from tests.conftest import LOCAL, FakeTimer, scan_finished
 
 STOP = {"X-Local-Book-Reader": "launcher"}
 
@@ -14,7 +16,12 @@ def test_health_names_the_app_and_its_version(library, start_app):
     response = start_app().get("/api/health")
 
     assert response.status_code == 200
-    assert response.json() == {"app": "local-book-reader", "name": "Local Book Reader", "version": __version__}
+    assert response.json() == {
+        "app": "local-book-reader",
+        "name": "Local Book Reader",
+        "version": __version__,
+        "background": False,
+    }
 
 
 def test_the_library_is_available_when_its_root_is_there(library, start_app):
@@ -65,3 +72,76 @@ def test_an_app_can_be_started_again_once_stopped(library, config):
             scan_finished(client)
             assert [book["title"] for book in client.get("/api/books").json()["books"]] == ["Kim"]
             assert client.post("/api/heartbeat").json() == {"library_available": True}
+
+
+class Stops:
+    """Stands in for the server's way of stopping itself; counts the times it was asked."""
+
+    def __init__(self) -> None:
+        self.asked = 0
+
+    def __call__(self) -> None:
+        self.asked += 1
+
+
+def started(app) -> TestClient:
+    client = TestClient(app, base_url=LOCAL)
+    client.__enter__()
+    scan_finished(client)
+    return client
+
+
+def after_the_watch_has_looked() -> None:
+    time.sleep(2.5)  # it looks at the silence about once a second
+
+
+def test_outside_background_mode_a_minute_of_silence_stops_the_server(library, config):
+    stops, silence = Stops(), FakeTimer()
+    client = started(create_app(config, stop=stops, heartbeat_clock=silence))
+    try:
+        silence.advance(61)
+        after_the_watch_has_looked()
+        assert stops.asked == 1
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_in_background_mode_no_silence_stops_the_server(library, config):
+    stops, silence = Stops(), FakeTimer()
+    client = started(create_app(config, stop=stops, heartbeat_clock=silence, background=True))
+    try:
+        assert client.get("/api/health").json()["background"] is True
+        assert client.get("/api/settings").json()["background"] is True
+        silence.advance(60 * 60 * 24)
+        after_the_watch_has_looked()
+        assert stops.asked == 0
+        assert client.post("/api/shutdown", headers=STOP).status_code == 202  # still stops when asked
+        assert stops.asked == 1
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_switching_to_background_mode_needs_the_launchers_header(library, start_app):
+    client = start_app()
+
+    assert client.post("/api/background").status_code == 403
+    assert client.post("/api/background", headers={"origin": "https://attacker.example", **STOP}).status_code == 403
+    assert client.get("/api/health").json()["background"] is False
+
+
+def test_a_server_switched_to_background_mode_stops_watching_for_heartbeats(library, config):
+    stops, silence = Stops(), FakeTimer()
+    client = started(create_app(config, stop=stops, heartbeat_clock=silence))
+    try:
+        assert client.get("/api/settings").json()["background"] is False
+
+        assert client.post("/api/background", headers=STOP).json() == {"background": True}
+
+        assert client.get("/api/health").json()["background"] is True
+        assert client.get("/api/settings").json()["background"] is True
+        silence.advance(61)
+        after_the_watch_has_looked()
+        assert stops.asked == 0
+        assert client.post("/api/background", headers=STOP).status_code == 200  # once more changes nothing
+    finally:
+        client.__exit__(None, None, None)

@@ -1,5 +1,6 @@
-"""The deploy step, with its Windows tools (running commands, making the shortcut) faked:
-what it installs where, what it leaves alone, and that it stops a running reader.
+"""The deploy step, with its Windows tools (running commands, making shortcuts) faked:
+what it installs where, what it leaves alone, that it stops a running reader, and the
+Background Mode shortcuts, at logon if asked (ADR 0007).
 
 Only the tests about stopping a reader ask a port whether a reader is on it, and only a
 port they chose: never the default one, where a reader of the developer's may be running."""
@@ -47,6 +48,7 @@ class FakeTools:
 
     def create_shortcut(self, shortcut, target, arguments, working_dir):
         self.shortcuts.append((shortcut, target, arguments, working_dir))
+        shortcut.write_text(arguments)  # a file there, as a real shortcut is
 
 
 @pytest.fixture
@@ -59,10 +61,15 @@ def start_menu(tmp_path) -> Path:
     return tmp_path / "Start Menu" / "Programs"
 
 
-def deploy(home, start_menu, tools=None, stop=None):
+@pytest.fixture
+def startup(start_menu) -> Path:
+    return start_menu / "Startup"
+
+
+def deploy(home, start_menu, tools=None, stop=None, **logon):
     """Deploys with a stand-in for stopping a running reader, unless `stop` is given."""
     tools = tools or FakeTools()
-    deploy_script.deploy(REPO, home, start_menu, tools, stop or (lambda config: None))
+    deploy_script.deploy(REPO, home, start_menu, tools, stop or (lambda config: None), **logon)
     return tools
 
 
@@ -90,13 +97,12 @@ def test_a_first_deploy_installs_the_app_its_environment_settings_and_shortcut(h
         [python, "-m", "pip", "install", "--quiet", "setuptools>=75"],
         [python, "-m", "pip", "install", "--quiet", "--no-build-isolation", "--editable", str(app)],
     ]
+    pythonw = venv / "Scripts" / "pythonw.exe"
+    launcher = f'-m reader.launcher --config "{home / "config.toml"}"'
     assert tools.shortcuts == [
-        (
-            start_menu / "Local Book Reader.lnk",
-            venv / "Scripts" / "pythonw.exe",
-            f'-m reader.launcher --config "{home / "config.toml"}"',
-            app,
-        )
+        (start_menu / "Local Book Reader.lnk", pythonw, launcher, app),
+        (start_menu / "Local Book Reader (background).lnk", pythonw, f"{launcher} --background", app),
+        (start_menu / "Stop Local Book Reader.lnk", pythonw, f"{launcher} --stop", app),
     ]
 
 
@@ -135,7 +141,7 @@ def test_deploying_again_upgrades_in_place_and_keeps_the_settings(home, start_me
         [str(home / "app" / ".venv" / "Scripts" / "python.exe"),
          "-m", "pip", "install", "--quiet", "--no-build-isolation", "--editable", str(home / "app")]
     ]
-    assert len(tools.shortcuts) == 1
+    assert len(tools.shortcuts) == 3
 
 
 def test_deploying_never_touches_the_reader_state(library, home, start_menu):
@@ -166,6 +172,60 @@ def test_a_running_reader_is_stopped_before_its_files_are_replaced(library, conf
     assert stops_soon(port)
     thread.join(timeout=5)
     assert not thread.is_alive()
+
+
+def test_a_reader_in_background_mode_is_stopped_too(library, config, home, start_menu):
+    port = free_port()
+    home.mkdir(parents=True)
+    (home / "config.toml").write_text(f"library_root = '{library.root}'\nport = {port}\n")
+    server = build_server(dataclasses.replace(config, port=port), log_level="warning", background=True)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    wait_until_listening(port)
+
+    deploy_stopping_the_reader(home, start_menu)
+
+    assert stops_soon(port)
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+
+
+def test_start_at_logon_puts_the_background_shortcut_in_the_startup_folder(home, start_menu, startup):
+    tools = deploy(home, start_menu, startup_dir=startup, start_at_logon=True)
+
+    venv = home / "app" / ".venv"
+    assert tools.shortcuts[-1] == (
+        startup / "Local Book Reader (background).lnk",
+        venv / "Scripts" / "pythonw.exe",
+        f'-m reader.launcher --config "{home / "config.toml"}" --background',
+        home / "app",
+    )
+    assert [path.name for path in startup.iterdir()] == ["Local Book Reader (background).lnk"]
+
+
+def test_deploying_again_without_saying_keeps_starting_at_logon(home, start_menu, startup):
+    deploy(home, start_menu, startup_dir=startup, start_at_logon=True)
+
+    deploy(home, start_menu, startup_dir=startup)
+
+    assert (startup / "Local Book Reader (background).lnk").is_file()
+
+
+def test_no_start_at_logon_takes_the_background_shortcut_out_of_the_startup_folder(home, start_menu, startup):
+    deploy(home, start_menu, startup_dir=startup, start_at_logon=True)
+    (startup / "Someone else's.lnk").write_text("not ours")
+
+    deploy(home, start_menu, startup_dir=startup, start_at_logon=False)
+
+    assert [path.name for path in startup.iterdir()] == ["Someone else's.lnk"]
+    assert (start_menu / "Local Book Reader (background).lnk").is_file()  # still in the Start menu
+
+
+def test_without_start_at_logon_nothing_goes_in_the_startup_folder(home, start_menu, startup):
+    deploy(home, start_menu, startup_dir=startup)
+    deploy(home, start_menu, startup_dir=startup, start_at_logon=False)  # nothing there to take out
+
+    assert not startup.exists()
 
 
 def test_with_no_reader_running_the_deploy_goes_ahead(home, start_menu):

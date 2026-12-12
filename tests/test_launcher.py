@@ -1,17 +1,21 @@
-"""The launcher's decisions, with its Windows layer faked: the real server, a foreign
-process, one that doesn't answer, or nothing on the port, and the real HTTP between them."""
+"""The launcher's decisions, with its Windows layer faked: the real server (in either
+mode), a foreign process, one that doesn't answer, or nothing on the port, and the real
+HTTP between them. Also its Background Mode shortcuts, --background and --stop (ADR 0007)."""
 
 import dataclasses
 import http.server
+import json
 import socket
 import threading
 import time
+import urllib.request
 from pathlib import Path
 
 import pytest
 
-from reader.launcher import Patience, is_reader_title, launch
+from reader.launcher import BACKGROUND, STOP, Patience, is_reader_title, launch
 from reader.server import build_server
+from tests.conftest import FakeTimer
 
 EDGE = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
 QUICK = Patience(answer=0.5, busy=1.0, start=10.0, window=1.0, look_every=0.01)
@@ -31,11 +35,12 @@ class FakeWindows:
         self.window_closes_after = 2
         self.calls: list[tuple] = []
         self.errors: list[str] = []
+        self.infos: list[str] = []
         self._looks_since_edge: int | None = None
 
     def start_backend(self, command, log_file):
         self.calls.append(("start_backend", command, log_file))
-        return self.start_server()
+        return self.start_server(command)
 
     def find_edge(self):
         return self.edge
@@ -62,6 +67,9 @@ class FakeWindows:
 
     def show_error(self, message):
         self.errors.append(message)
+
+    def show_info(self, message):
+        self.infos.append(message)
 
     def called(self, name: str) -> list[tuple]:
         return [call for call in self.calls if call[0] == name]
@@ -95,11 +103,18 @@ def port(settings) -> int:
 
 @pytest.fixture
 def our_server(config, port):
-    """Starts the real server on the configured port, as the launcher's backend would."""
+    """Starts the real server on the configured port, as the launcher's backend would given
+    `command` (in Background Mode if it says so)."""
     started: list[Running] = []
 
-    def start() -> Running:
-        server = build_server(dataclasses.replace(config, port=port), log_level="warning")
+    def start(command=(), heartbeat_clock=None) -> Running:
+        clock = {"heartbeat_clock": heartbeat_clock} if heartbeat_clock else {}
+        server = build_server(
+            dataclasses.replace(config, port=port),
+            log_level="warning",
+            background="--background" in command,
+            **clock,
+        )
         thread = threading.Thread(target=server.run, daemon=True)
         thread.start()
         started.append(Running(server, thread))
@@ -112,7 +127,8 @@ def our_server(config, port):
 
 
 def run(windows, settings, **options) -> int:
-    return launch(windows, settings, sleep=options.pop("sleep", lambda _: time.sleep(0.01)), patience=QUICK)
+    sleep = options.pop("sleep", lambda _: time.sleep(0.01))
+    return launch(windows, settings, sleep=sleep, patience=QUICK, **options)
 
 
 def test_with_nothing_running_it_starts_the_server_opens_edge_and_stops_the_server_after(
@@ -140,6 +156,7 @@ def test_with_nothing_running_it_starts_the_server_opens_edge_and_stops_the_serv
     ]
     assert stops_soon(port)
     assert windows.errors == []
+    assert windows.infos == []
 
 
 def test_with_our_server_running_it_brings_the_window_forward_and_does_nothing_else(settings, port, our_server):
@@ -238,7 +255,7 @@ def test_a_server_that_fails_to_start_is_reported_with_its_log(settings):
         def poll(self):
             return 1
 
-    windows = FakeWindows(start_server=Exited)
+    windows = FakeWindows(start_server=lambda command: Exited())
 
     assert run(windows, settings) == 1
 
@@ -274,7 +291,7 @@ def test_settings_of_the_wrong_kind_are_reported(settings):
 
 
 def test_anything_unexpected_is_reported_and_its_details_kept(settings):
-    def broken():
+    def broken(command):
         raise OSError("python.exe is missing")
 
     windows = FakeWindows(start_server=broken)
@@ -286,6 +303,138 @@ def test_anything_unexpected_is_reported_and_its_details_kept(settings):
     log = settings.parent / "launcher.log"
     assert str(log) in message
     assert "Traceback" in log.read_text()
+
+
+def test_the_background_shortcut_starts_the_server_in_background_mode_with_no_window(settings, port, our_server):
+    windows = FakeWindows(start_server=our_server)
+
+    assert run(windows, settings, mode=BACKGROUND) == 0
+
+    [(_, command, log_file)] = windows.called("start_backend")
+    assert command[1:] == ["-m", "reader", "--config", str(settings), "--background"]
+    assert log_file == settings.parent / "server.log"
+    assert windows.called("start_edge") == []
+    assert health(port)["background"] is True
+    [message] = windows.infos
+    assert "running in the background" in message
+    assert f"http://127.0.0.1:{port}/" in message
+    assert "Stop Local Book Reader" in message
+    assert windows.errors == []
+
+
+def test_the_background_shortcut_switches_an_open_reader_to_background_mode(settings, port, our_server):
+    running = our_server()
+    wait_until_listening(port)
+    windows = FakeWindows(start_server=our_server, window_title="Kim · Local Book Reader")
+
+    assert run(windows, settings, mode=BACKGROUND) == 0
+
+    assert windows.called("start_backend") == []  # no second server
+    assert windows.called("start_edge") == []
+    assert health(port)["background"] is True
+    assert running.thread.is_alive()
+    assert "running in the background" in windows.infos[0]
+
+
+def test_the_background_shortcut_leaves_a_background_server_as_it_is(settings, port, our_server):
+    our_server(["--background"])
+    wait_until_listening(port)
+    windows = FakeWindows(start_server=our_server)
+
+    assert run(windows, settings, mode=BACKGROUND) == 0
+
+    assert windows.calls == []
+    assert "running in the background" in windows.infos[0]
+
+
+def test_the_background_shortcut_reports_a_foreign_process_and_starts_nothing(settings, port):
+    with foreign_server(port):
+        windows = FakeWindows()
+
+        assert run(windows, settings, mode=BACKGROUND) == 1
+
+    assert f"port {port}" in windows.errors[0]
+    assert windows.calls == [] and windows.infos == []
+
+
+def test_the_stop_shortcut_stops_our_server_in_either_mode(settings, port, our_server):
+    for command in ([], ["--background"]):
+        our_server(command)
+        wait_until_listening(port)
+        windows = FakeWindows()
+
+        assert run(windows, settings, mode=STOP) == 0
+
+        assert not is_listening(port)  # waited for until gone
+        assert windows.infos == ["Local Book Reader has stopped."]
+        assert windows.errors == []
+
+
+def test_the_stop_shortcut_with_nothing_running_says_so(settings):
+    windows = FakeWindows()
+
+    assert run(windows, settings, mode=STOP) == 0
+
+    assert windows.infos == ["Local Book Reader isn't running."]
+    assert windows.calls == []
+
+
+def test_the_stop_shortcut_never_asks_another_program_to_stop(settings, port):
+    with foreign_server(port) as foreign:
+        windows = FakeWindows()
+
+        assert run(windows, settings, mode=STOP) == 1
+
+        assert foreign.posts == []
+    assert f"port {port}" in windows.errors[0]
+    assert windows.infos == []
+
+
+def test_closing_the_window_leaves_a_background_server_running(settings, port, our_server):
+    running = our_server(["--background"])
+    wait_until_listening(port)
+    windows = FakeWindows(start_server=our_server)  # no window open
+
+    assert run(windows, settings) == 0
+
+    assert len(windows.called("start_edge")) == 1
+    assert windows.window_title is None  # the window was opened and closed
+    assert running.thread.is_alive()
+    assert is_listening(port)
+
+
+def test_a_server_switched_to_background_mode_while_its_window_is_open_stays_running(settings, port, our_server):
+    windows = FakeWindows(start_server=our_server)
+    windows.window_closes_after = 10
+
+    def sleep(_):
+        if windows.window_title == "Kim · Local Book Reader" and not health(port)["background"]:
+            assert run(FakeWindows(), settings, mode=BACKGROUND) == 0  # the background shortcut, meanwhile
+        time.sleep(0.01)
+
+    assert run(windows, settings, sleep=sleep) == 0
+
+    assert windows.window_title is None
+    assert health(port)["background"] is True
+    assert is_listening(port)
+
+
+def test_a_background_server_outlasts_the_heartbeat_limit_until_the_stop_shortcut(settings, port, our_server):
+    silence = FakeTimer()
+    our_server(["--background"], heartbeat_clock=silence)
+    wait_until_listening(port)
+
+    silence.advance(61)
+    time.sleep(2.5)  # the watch would have looked twice
+
+    assert health(port)["background"] is True
+    assert run(FakeWindows(), settings, mode=STOP) == 0
+    assert not is_listening(port)
+
+
+def health(port: int) -> dict:
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=3) as response:
+        return json.load(response)
 
 
 def free_port() -> int:
@@ -322,7 +471,16 @@ class foreign_server:
     """Some other program's web server on the port."""
 
     def __init__(self, port: int):
-        handler = type("Hello", (http.server.BaseHTTPRequestHandler,), {"do_GET": _hello, "log_message": _quiet})
+        self.posts: list[str] = []  # the paths it was sent a POST to
+        posts = self.posts
+
+        def do_post(handler) -> None:
+            posts.append(handler.path)
+            _hello(handler)
+
+        handler = type(
+            "Hello", (http.server.BaseHTTPRequestHandler,), {"do_GET": _hello, "do_POST": do_post, "log_message": _quiet}
+        )
         self._server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
 
     def __enter__(self):

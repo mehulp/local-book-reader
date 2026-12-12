@@ -25,7 +25,9 @@ def serve(config: Config, config_file: Path) -> Iterator[Callable[..., str]]:
         pytest.fail("PDF.js is missing: run `python scripts/fetch_pdfjs.py` first.")
     running: list[tuple[uvicorn.Server, threading.Thread]] = []
 
-    def start(clock=None, heartbeat_clock=None, wait_for_scan: bool = True, folder_picker=None) -> str:
+    def start(
+        clock=None, heartbeat_clock=None, wait_for_scan: bool = True, folder_picker=None, background: bool = False
+    ) -> str:
         port = _free_port()
         server_config = dataclasses.replace(config, port=port)
         clocks = {"clock": clock, "heartbeat_clock": heartbeat_clock}
@@ -34,6 +36,7 @@ def serve(config: Config, config_file: Path) -> Iterator[Callable[..., str]]:
             log_level="warning",
             config_path=config_file,
             folder_picker=folder_picker,
+            background=background,
             **{k: v for k, v in clocks.items() if v},
         )
         thread = threading.Thread(target=server.run, daemon=True)

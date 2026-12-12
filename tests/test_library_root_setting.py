@@ -50,6 +50,7 @@ def test_settings_show_the_library_root_in_use(start_app, config):
         "library_root": str(config.library_root),
         "saved_library_root": None,
         "can_browse": False,
+        "background": False,
     }
 
 
@@ -140,6 +141,7 @@ def test_the_running_reader_keeps_its_library_and_the_next_start_uses_the_saved_
         "library_root": str(config.library_root),
         "saved_library_root": str(other_library.root),
         "can_browse": False,
+        "background": False,
     }
     assert client.get("/api/library").json()["library_root"] == str(config.library_root)
     assert load_config(config_file).library_root == other_library.root  # what the next start reads
