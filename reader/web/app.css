@@ -75,15 +75,17 @@ main { flex: 1; min-height: 0; position: relative; }
 #shelf { position: absolute; inset: 0; overflow: auto; padding: 16px; background: white; }
 #shelf[hidden] { display: none; }
 
+/* Each wraps onto another line only where it doesn't fit (an iPad in portrait, say). */
 .shelf-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 12px;
   margin-bottom: 12px;
 }
 
-.shelf-filters { display: flex; gap: 8px; margin-right: auto; min-width: 0; }
+.shelf-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-right: auto; min-width: 0; }
 
 .shelf-filters select, .shelf-filters input {
   font: inherit;
@@ -467,3 +469,32 @@ main { flex: 1; min-height: 0; position: relative; }
   overflow-wrap: anywhere;
 }
 .bookmarks-toggle[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+
+/* By touch (#49: an iPad, through Remote Access). No action waits for a hover that can't
+   happen, and everything tapped is at least 44 × 44 CSS px. None of this applies with a
+   mouse, so the PC looks as it did. */
+@media (hover: none) {
+  .quiet-delete, .quiet-finish, .bookmark-actions { opacity: 1; }
+  /* Always there, so in the flow rather than over what they'd cover. */
+  .shelf-book .book { padding-bottom: 60px; } /* room at the card's foot for its actions */
+  .continue-item { display: flex; flex-direction: column; gap: 4px; }
+  .continue-item .continue-book { height: auto; flex: 1; }
+  .finish-continue { position: static; width: 100%; }
+  .bookmark-actions { position: static; align-self: center; padding: 0; background: none; }
+}
+
+@media (pointer: coarse) {
+  .tab, .close-tab, .rescan, .retry, .bar-button, .quiet-delete, .quiet-finish, .link-button,
+  .view-switch button, .shelf-filters select, .shelf-filters input, .list-title,
+  .book-table thead button, .bookmark-jump {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+/* Too narrow to give the Bookmarks panel its width (an iPad in portrait): it slides over
+   the viewer instead, which keeps its width. */
+@media (max-width: 999px) {
+  .bookmarks-open #viewers { right: 0; }
+  .bookmarks-panel { z-index: 2; max-width: 85vw; box-shadow: -4px 0 16px rgb(0 0 0 / 0.15); }
+}
