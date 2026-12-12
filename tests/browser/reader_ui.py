@@ -1,5 +1,5 @@
 """How browser tests find their way around the reader: the Shelf, its cards, the Reader
-Tabs and the viewer of the active tab."""
+Tabs, the viewer of the active tab, and its Bookmarks panel."""
 
 import re
 
@@ -63,3 +63,16 @@ def save_reading_position(page: Page, base_url: str, book: dict, page_number: in
         "sequence": 1,
     }
     assert page.request.put(f"{base_url}{book['position_url']}", data=position).ok
+
+
+def bookmarks_panel(page: Page) -> Locator:
+    return page.get_by_role("complementary", name="Bookmarks")
+
+
+def open_bookmarks_panel(page: Page) -> None:
+    page.get_by_role("button", name="Bookmarks", exact=True).click()
+    expect(bookmarks_panel(page)).to_be_visible()
+
+
+def bookmark_rows(page: Page) -> Locator:
+    return bookmarks_panel(page).get_by_role("listitem")

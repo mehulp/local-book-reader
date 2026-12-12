@@ -1,3 +1,4 @@
+import dataclasses
 import os
 import threading
 import time
@@ -10,11 +11,11 @@ from fastapi.testclient import TestClient
 
 from reader import scanner
 from reader.app import create_app
-from reader.config import Config
+from reader.config import DEFAULT_PORT, AllowedHost, Config
 from tests.library import SampleLibrary
 
 
-LOCAL = "http://127.0.0.1"  # the reader answers only to its local names
+LOCAL = f"http://127.0.0.1:{DEFAULT_PORT}"  # the reader answers only to its local names, at its port
 
 
 @pytest.fixture
@@ -110,12 +111,15 @@ def start_app(config: Config, config_file: Path) -> Iterator[Callable[..., TestC
         stop: Callable[[], None] | None = None,
         heartbeat_clock: "FakeTimer | None" = None,
         background: bool = False,
+        allowed_hosts: tuple[str, ...] = (),
     ) -> TestClient:
         """`stop` stands in for the server's way of stopping itself; given it, the app
-        watches for heartbeats (on `heartbeat_clock`), unless it's in `background` mode."""
+        watches for heartbeats (on `heartbeat_clock`), unless it's in `background` mode.
+        `allowed_hosts` are the extra names it answers to, as in `config.toml`."""
         options = {name: value for name, value in [("clock", clock), ("heartbeat_clock", heartbeat_clock)] if value}
         app = create_app(
-            config, config_path=config_file, folder_picker=folder_picker, stop=stop, background=background, **options
+            dataclasses.replace(config, allowed_hosts=tuple(map(AllowedHost.parse, allowed_hosts))),
+            config_path=config_file, folder_picker=folder_picker, stop=stop, background=background, **options
         )
         client = TestClient(app, base_url=LOCAL)
         client.__enter__()

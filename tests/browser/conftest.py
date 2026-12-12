@@ -11,7 +11,7 @@ import pytest
 import uvicorn
 
 from reader.app import WEB
-from reader.config import Config
+from reader.config import AllowedHost, Config
 from reader.server import build_server
 
 
@@ -26,10 +26,17 @@ def serve(config: Config, config_file: Path) -> Iterator[Callable[..., str]]:
     running: list[tuple[uvicorn.Server, threading.Thread]] = []
 
     def start(
-        clock=None, heartbeat_clock=None, wait_for_scan: bool = True, folder_picker=None, background: bool = False
+        clock=None,
+        heartbeat_clock=None,
+        wait_for_scan: bool = True,
+        folder_picker=None,
+        background: bool = False,
+        allowed_hosts: tuple[str, ...] = (),
     ) -> str:
         port = _free_port()
-        server_config = dataclasses.replace(config, port=port)
+        server_config = dataclasses.replace(
+            config, port=port, allowed_hosts=tuple(map(AllowedHost.parse, allowed_hosts))
+        )
         clocks = {"clock": clock, "heartbeat_clock": heartbeat_clock}
         server = build_server(
             server_config,

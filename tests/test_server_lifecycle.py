@@ -48,18 +48,26 @@ def test_the_server_answers_only_to_its_local_names(library, start_app):
     client = start_app()
 
     assert client.get("/api/health", headers={"host": "localhost:47231"}).status_code == 200
+    assert client.get("/api/health", headers={"host": "127.0.0.1:47231"}).status_code == 200
+    # Its own names at another port are another program, and so is no port at all (80).
+    for host in ["127.0.0.1:1", "localhost:47232", "127.0.0.1", "localhost", "me@127.0.0.1:47231", ""]:
+        assert client.get("/api/health", headers={"host": host}).status_code == 400, host
     # A page elsewhere whose name now points at 127.0.0.1 (DNS rebinding):
     assert client.get("/api/books", headers={"host": "attacker.example:47231"}).status_code == 400
     assert client.post("/api/shutdown", headers={"host": "attacker.example", **STOP}).status_code == 400
 
 
-def test_only_the_readers_own_pages_may_change_anything(library, start_app):
+def test_only_the_readers_own_pages_may_change_anything(library, config, start_app):
     client = start_app()
 
     assert client.post("/api/heartbeat", headers={"origin": "https://attacker.example"}).status_code == 403
     assert client.post("/api/shutdown", headers={"origin": "https://attacker.example", **STOP}).status_code == 403
     assert client.post("/api/heartbeat", headers={"origin": "null"}).status_code == 403
-    assert client.post("/api/heartbeat", headers={"origin": "http://127.0.0.1"}).status_code == 200
+    assert client.post("/api/heartbeat", headers={"origin": f"http://127.0.0.1:{config.port}"}).status_code == 200
+    assert client.post("/api/heartbeat", headers={"origin": f"http://localhost:{config.port}"}).status_code == 200
+    # The reader's window is always at its port; the same name at another is another site.
+    assert client.post("/api/heartbeat", headers={"origin": "http://127.0.0.1"}).status_code == 403
+    assert client.post("/api/heartbeat", headers={"origin": f"http://127.0.0.1:{config.port + 1}"}).status_code == 403
     assert client.get("/api/health", headers={"origin": "https://attacker.example"}).status_code == 200
 
 
