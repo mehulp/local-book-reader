@@ -9,7 +9,6 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -25,6 +24,7 @@ from reader.book_facts import BookFacts, book_facts
 from reader.inspection import UnreadablePdf
 from reader.config import Config
 from reader.heartbeat import Heartbeat
+from reader.hosts import Hosts
 from reader.identity import APP_ID, APP_NAME, READER_HEADER
 from reader.library import CANT_OPEN, NOT_FOUND, STOPPING, Library, LibraryUnavailable
 from reader.scans import Scans
@@ -35,11 +35,8 @@ from reader.titles import book_name
 WEB = Path(__file__).parent / "web"
 PLACEHOLDER_COVER = WEB / "placeholder-cover.svg"
 CONTINUE_READING_LIMIT = 12
-# Only the reader's own pages may use the server. A page elsewhere that points its own
-# name at 127.0.0.1 (DNS rebinding) still sends that name as the Host, so it's refused;
-# and anything a browser sends that changes something carries its page's Origin, which
-# must be the reader's own.
-LOCAL_HOSTS = ["127.0.0.1", "localhost"]
+# Only the reader's own pages may use the server: by the names they're addressed to, and
+# the Origin of anything that changes something (reader.hosts, ADR 0007).
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 UNAVAILABLE = {
     NOT_FOUND: "Library drive not found",
@@ -96,13 +93,14 @@ def create_app(
         await asyncio.to_thread(library.close)  # off the event loop: a Scan may take a moment
 
     app = FastAPI(title="Local Book Reader", lifespan=lifespan, docs_url=None, redoc_url=None)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS)
+    hosts = Hosts.of(config)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts.names())
 
     @app.middleware("http")
     async def own_pages_only(request: Request, call_next):
         origin = request.headers.get("origin")
         if request.method not in SAFE_METHODS and origin is not None:
-            if urlsplit(origin).netloc != request.headers.get("host"):
+            if not hosts.is_own_origin(origin):
                 return JSONResponse({"detail": "Only the reader's own pages may do this"}, status_code=403)
         return await call_next(request)
 
@@ -160,13 +158,14 @@ def create_app(
     # The Library Root in use, and the one saved for the next start if it's another.
     library_root_setting = settings.LibraryRootSetting(config_path, config.library_root) if config_path else None
 
+    # The folder picker opens on the PC's screen, so it's never offered to another device.
     @app.get("/api/settings")
-    def settings_now() -> dict:
+    def settings_now(request: Request) -> dict:
         saved = library_root_setting.saved() if library_root_setting else config.library_root
         return {
             "library_root": str(config.library_root),
             "saved_library_root": str(saved) if saved != config.library_root else None,
-            "can_browse": folder_picker is not None,
+            "can_browse": folder_picker is not None and not hosts.is_remote(request.headers),
             "background": mode["background"],
         }
 
@@ -182,7 +181,7 @@ def create_app(
             setting().save(chosen.path)
         except settings.SettingRefused as refused:
             raise HTTPException(status_code=400, detail=str(refused))
-        return settings_now()
+        return settings_now(request)
 
     # Waits while the picker is open.
     @app.post("/api/settings/browse")
@@ -190,6 +189,12 @@ def create_app(
         only_with_our_header(request, "open the folder picker")
         if folder_picker is None:
             raise HTTPException(status_code=404, detail="There's no folder picker here")
+        if hosts.is_remote(request.headers):
+            raise HTTPException(
+                status_code=403,
+                detail="The folder picker opens on the PC's screen, so it isn't offered on another device. "
+                "Paste the folder's path instead.",
+            )
         chosen = folder_picker.choose_folder()
         return {"path": str(chosen) if chosen else None}
 

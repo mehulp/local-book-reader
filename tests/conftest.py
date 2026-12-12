@@ -1,3 +1,4 @@
+import dataclasses
 import os
 import threading
 import time
@@ -110,12 +111,14 @@ def start_app(config: Config, config_file: Path) -> Iterator[Callable[..., TestC
         stop: Callable[[], None] | None = None,
         heartbeat_clock: "FakeTimer | None" = None,
         background: bool = False,
+        allowed_hosts: tuple[str, ...] = (),
     ) -> TestClient:
         """`stop` stands in for the server's way of stopping itself; given it, the app
-        watches for heartbeats (on `heartbeat_clock`), unless it's in `background` mode."""
+        watches for heartbeats (on `heartbeat_clock`), unless it's in `background` mode.
+        `allowed_hosts` are the extra names it answers to, as in `config.toml`."""
         options = {name: value for name, value in [("clock", clock), ("heartbeat_clock", heartbeat_clock)] if value}
         app = create_app(
-            config, config_path=config_file, folder_picker=folder_picker, stop=stop, background=background, **options
+            dataclasses.replace(config, allowed_hosts=allowed_hosts), config_path=config_file, folder_picker=folder_picker, stop=stop, background=background, **options
         )
         client = TestClient(app, base_url=LOCAL)
         client.__enter__()

@@ -292,6 +292,18 @@ def test_settings_of_the_wrong_kind_are_reported(settings):
     assert str(settings) in windows.errors[0]
 
 
+def test_an_allowed_host_that_isnt_a_plain_name_is_reported_saying_why(settings):
+    settings.write_text(settings.read_text() + "allowed_hosts = ['https://pc.tailnet.ts.net']\n")
+    windows = FakeWindows()
+
+    assert run(windows, settings) == 1
+
+    [message] = windows.errors
+    assert str(settings) in message
+    assert "'https://pc.tailnet.ts.net' has a scheme" in message
+    assert windows.calls == []
+
+
 def test_anything_unexpected_is_reported_and_its_details_kept(settings):
     def broken(command):
         raise OSError("python.exe is missing")
