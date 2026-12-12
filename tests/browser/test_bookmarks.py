@@ -4,7 +4,16 @@ import re
 
 from playwright.sync_api import Page, expect
 
-from tests.browser.reader_ui import open_book, reader_tab, save_reading_position, shelf_card, show_shelf
+from tests.browser.reader_ui import (
+    bookmark_rows,
+    bookmarks_panel,
+    open_book,
+    open_bookmarks_panel,
+    reader_tab,
+    save_reading_position,
+    shelf_card,
+    show_shelf,
+)
 from tests.browser.test_reading_position import (
     record_saves,
     scroll_to,
@@ -12,19 +21,6 @@ from tests.browser.test_reading_position import (
     wait_for_save,
     wait_until_page_top_is,
 )
-
-
-def panel(page: Page):
-    return page.get_by_role("complementary", name="Bookmarks")
-
-
-def open_panel(page: Page) -> None:
-    page.get_by_role("button", name="Bookmarks", exact=True).click()
-    expect(panel(page)).to_be_visible()
-
-
-def bookmark_rows(page: Page):
-    return panel(page).get_by_role("listitem")
 
 
 def bookmark(page: Page, base_url: str, title: str, number: int, label: str) -> None:
@@ -50,21 +46,21 @@ def test_bookmark_the_page_you_are_on_and_jump_back_to_it(page: Page, library, s
     base_url = serve()
     page.goto(base_url)
     open_book(page, "Kim")
-    open_panel(page)
-    expect(panel(page)).to_contain_text("No Bookmarks yet.")
+    open_bookmarks_panel(page)
+    expect(bookmarks_panel(page)).to_contain_text("No Bookmarks yet.")
 
     scroll_to(page, 7, 0.3)
     wait_for_save(page, saves, lambda save: save["locator"]["value"] == 7)
-    panel(page).get_by_role("button", name="Bookmark this page").click()
-    label = panel(page).get_by_role("textbox", name="Label")
+    bookmarks_panel(page).get_by_role("button", name="Bookmark this page").click()
+    label = bookmarks_panel(page).get_by_role("textbox", name="Label")
     expect(label).to_have_value("Page 7")
     label.fill("The lama")
-    panel(page).get_by_role("button", name="Save").click()
+    bookmarks_panel(page).get_by_role("button", name="Save").click()
     expect(bookmark_rows(page)).to_have_text([re.compile(r"p\. 7\s*The lama")])
 
     scroll_to(page, 2, 0)
     wait_for_save(page, saves, lambda save: save["locator"]["value"] == 2)
-    panel(page).get_by_role("button", name="The lama, page 7").click()
+    bookmarks_panel(page).get_by_role("button", name="The lama, page 7").click()
 
     wait_until_shown_from_the_top(page, 7)
     saved = wait_for_save(page, saves, lambda save: save["locator"]["value"] == 7 and save["scroll_ratio"] == 0)
@@ -72,7 +68,7 @@ def test_bookmark_the_page_you_are_on_and_jump_back_to_it(page: Page, library, s
 
     page.reload()
     open_book(page, "Kim")
-    open_panel(page)
+    open_bookmarks_panel(page)
     expect(bookmark_rows(page)).to_have_text([re.compile(r"p\. 7\s*The lama")])
 
 
@@ -91,9 +87,9 @@ def test_a_bookmark_clicked_while_the_book_restores_waits_for_the_restore(page: 
     page.goto(base_url)
     with page.expect_request(lambda request: request.url.endswith("/position") and request.method == "GET"):
         shelf_card(page, "Kim").click()  # its saved place, held back
-    open_panel(page)
+    open_bookmarks_panel(page)
 
-    panel(page).get_by_role("button", name="The Great Game, page 9").click()
+    bookmarks_panel(page).get_by_role("button", name="The Great Game, page 9").click()
     held[0].continue_()
 
     wait_until_shown_from_the_top(page, 9)
@@ -123,7 +119,7 @@ def test_switching_tabs_never_shows_the_other_books_bookmarks(page: Page, librar
     page.goto(base_url)
     open_book(page, "Amy")
     open_book(page, "Kim")
-    open_panel(page)
+    open_bookmarks_panel(page)
     expect(bookmark_rows(page)).to_have_text([re.compile("The lama")])
 
     held = []
@@ -131,7 +127,7 @@ def test_switching_tabs_never_shows_the_other_books_bookmarks(page: Page, librar
     reader_tab(page, "Amy").click()
     expect(bookmark_rows(page)).to_have_count(0)  # not Kim's, while Amy's are on their way
     held[0].abort()
-    expect(panel(page)).to_contain_text("Couldn't load the Bookmarks.")
+    expect(bookmarks_panel(page)).to_contain_text("Couldn't load the Bookmarks.")
     expect(bookmark_rows(page)).to_have_count(0)
 
 
@@ -144,9 +140,9 @@ def test_a_bookmark_jumps_to_its_page_when_pages_scroll_one_at_a_time(page: Page
     viewer = open_book(page, "Kim")
     viewer.locator("#secondaryToolbarToggleButton").click()
     viewer.locator("#scrollPage").click()
-    open_panel(page)
+    open_bookmarks_panel(page)
 
-    panel(page).get_by_role("button", name="The Great Game, page 9").click()
+    bookmarks_panel(page).get_by_role("button", name="The Great Game, page 9").click()
 
     expect(viewer.locator("#pageNumber")).to_have_value("9")
     wait_for_save(page, saves, lambda save: save["locator"]["value"] == 9)
@@ -158,9 +154,9 @@ def test_a_bookmark_past_the_last_page_jumps_to_the_last_page(page: Page, librar
     bookmark(page, base_url, "Kim", 50, "From the longer edition")
     page.goto(base_url)
     viewer = open_book(page, "Kim")
-    open_panel(page)
+    open_bookmarks_panel(page)
 
-    panel(page).get_by_role("button", name="From the longer edition, page 50").click()
+    bookmarks_panel(page).get_by_role("button", name="From the longer edition, page 50").click()
 
     expect(viewer.locator("#pageNumber")).to_have_value("10")
 
@@ -169,16 +165,16 @@ def test_the_bookmark_form_keeps_its_label_and_hands_focus_back(page: Page, libr
     library.pdf("Fiction/Kim.pdf", pages=10)
     page.goto(serve())
     open_book(page, "Kim")
-    open_panel(page)
-    add = panel(page).get_by_role("button", name="Bookmark this page")
-    label = panel(page).get_by_role("textbox", name="Label")
+    open_bookmarks_panel(page)
+    add = bookmarks_panel(page).get_by_role("button", name="Bookmark this page")
+    label = bookmarks_panel(page).get_by_role("textbox", name="Label")
 
     add.click()
     label.fill("Half typ")
     reader_tab(page, "Kim").click()  # the tab already showing
     expect(label).to_have_value("Half typ")
 
-    panel(page).get_by_role("button", name="Cancel").click()
+    bookmarks_panel(page).get_by_role("button", name="Cancel").click()
     expect(add).to_be_focused()
     add.click()
     label.fill("The lama")
@@ -192,30 +188,30 @@ def test_a_bookmark_keeps_a_multi_line_note_to_edit_later(page: Page, library, s
     saves = record_saves(page)
     page.goto(serve())
     open_book(page, "Kim")
-    open_panel(page)
+    open_bookmarks_panel(page)
     scroll_to(page, 4, 0)
     wait_for_save(page, saves, lambda save: save["locator"]["value"] == 4)
 
-    panel(page).get_by_role("button", name="Bookmark this page").click()
-    panel(page).get_by_role("textbox", name="Label").fill("The lama")
-    panel(page).get_by_role("textbox", name="Note").fill("He seeks the River of the Arrow.\nKim goes with him.")
-    panel(page).get_by_role("button", name="Save").click()
+    bookmarks_panel(page).get_by_role("button", name="Bookmark this page").click()
+    bookmarks_panel(page).get_by_role("textbox", name="Label").fill("The lama")
+    bookmarks_panel(page).get_by_role("textbox", name="Note").fill("He seeks the River of the Arrow.\nKim goes with him.")
+    bookmarks_panel(page).get_by_role("button", name="Save").click()
     expect(bookmark_rows(page)).to_have_text([re.compile(r"p\. 4\s*The lama\s*He seeks the River of the Arrow\.")])
     expect(bookmark_rows(page)).not_to_contain_text("Kim goes with him")
 
     page.reload()
     open_book(page, "Kim")
-    open_panel(page)
-    panel(page).get_by_role("button", name="Edit The lama").click()
-    note = panel(page).get_by_role("textbox", name="Note")
+    open_bookmarks_panel(page)
+    bookmarks_panel(page).get_by_role("button", name="Edit The lama").click()
+    note = bookmarks_panel(page).get_by_role("textbox", name="Note")
     expect(note).to_have_value("He seeks the River of the Arrow.\nKim goes with him.")
     expect(note).to_be_focused()
-    panel(page).get_by_role("textbox", name="Label").fill("The River")
+    bookmarks_panel(page).get_by_role("textbox", name="Label").fill("The River")
     note.fill("Found at last.")
-    panel(page).get_by_role("button", name="Save").click()
+    bookmarks_panel(page).get_by_role("button", name="Save").click()
 
     expect(bookmark_rows(page)).to_have_text([re.compile(r"p\. 4\s*The River\s*Found at last\.")])
-    expect(panel(page).get_by_role("button", name="Edit The River")).to_be_focused()
+    expect(bookmarks_panel(page).get_by_role("button", name="Edit The River")).to_be_focused()
 
 
 def test_a_bare_bookmark_is_deleted_at_once_and_one_with_a_note_asks_first(page: Page, library, serve):
@@ -227,27 +223,27 @@ def test_a_bare_bookmark_is_deleted_at_once_and_one_with_a_note_asks_first(page:
     assert page.request.post(f"{base_url}/api/books/{kim['book_id']}/bookmarks", data=body).ok
     page.goto(base_url)
     open_book(page, "Kim")
-    open_panel(page)
+    open_bookmarks_panel(page)
     expect(bookmark_rows(page)).to_have_count(2)
 
-    panel(page).get_by_role("button", name="Delete Bare").click()
+    bookmarks_panel(page).get_by_role("button", name="Delete Bare").click()
     expect(bookmark_rows(page)).to_have_text([re.compile("The lama")])
 
-    panel(page).get_by_role("button", name="Delete The lama").click()
+    bookmarks_panel(page).get_by_role("button", name="Delete The lama").click()
     confirm = page.get_by_role("dialog", name="Delete this Bookmark?")
     expect(confirm).to_contain_text("Keep this")
     confirm.get_by_role("button", name="Cancel").click()
     expect(confirm).to_be_hidden()
     page.reload()
     open_book(page, "Kim")
-    open_panel(page)
+    open_bookmarks_panel(page)
     expect(bookmark_rows(page)).to_have_text([re.compile("The lama")])
 
-    panel(page).get_by_role("button", name="Delete The lama").click()
+    bookmarks_panel(page).get_by_role("button", name="Delete The lama").click()
     confirm.get_by_role("button", name="Delete").click()
     expect(bookmark_rows(page)).to_have_count(0)
-    expect(panel(page)).to_contain_text("No Bookmarks yet.")
-    expect(panel(page).get_by_role("button", name="Bookmark this page")).to_be_focused()
+    expect(bookmarks_panel(page)).to_contain_text("No Bookmarks yet.")
+    expect(bookmarks_panel(page).get_by_role("button", name="Bookmark this page")).to_be_focused()
 
 
 def bookmark_with_note(page: Page, base_url: str, title: str, number: int, label: str, note: str) -> None:
@@ -267,25 +263,25 @@ def test_an_unsaved_edit_outlasts_a_reload_of_the_list_the_panel_closing_and_a_t
     page.goto(base_url)
     open_book(page, "Amy")
     open_book(page, "Kim")
-    open_panel(page)
-    note = panel(page).get_by_role("textbox", name="Note")
+    open_bookmarks_panel(page)
+    note = bookmarks_panel(page).get_by_role("textbox", name="Note")
 
-    panel(page).get_by_role("button", name="Edit The lama").click()
+    bookmarks_panel(page).get_by_role("button", name="Edit The lama").click()
     note.fill("Changed, not saved yet")
-    panel(page).get_by_role("button", name="Delete Bare").click()
-    expect(panel(page).get_by_role("button", name="Delete Bare")).to_have_count(0)
+    bookmarks_panel(page).get_by_role("button", name="Delete Bare").click()
+    expect(bookmarks_panel(page).get_by_role("button", name="Delete Bare")).to_have_count(0)
     expect(note).to_have_value("Changed, not saved yet")
 
     page.get_by_role("button", name="Bookmarks", exact=True).click()
-    open_panel(page)
+    open_bookmarks_panel(page)
     expect(note).to_have_value("Changed, not saved yet")
 
     reader_tab(page, "Amy").click()
     expect(note).to_be_hidden()
-    expect(panel(page)).to_contain_text("No Bookmarks yet.")
+    expect(bookmarks_panel(page)).to_contain_text("No Bookmarks yet.")
     reader_tab(page, "Kim").click()
     expect(note).to_have_value("Changed, not saved yet")
-    panel(page).get_by_role("button", name="Save").click()
+    bookmarks_panel(page).get_by_role("button", name="Save").click()
     expect(bookmark_rows(page)).to_have_text([re.compile(r"The lama\s*Changed, not saved yet")])
 
 
@@ -296,24 +292,24 @@ def test_editing_another_bookmark_asks_before_discarding_changes(page: Page, lib
     bookmark_with_note(page, base_url, "Kim", 7, "The lama", "A Note")
     page.goto(base_url)
     open_book(page, "Kim")
-    open_panel(page)
-    label = panel(page).get_by_role("textbox", name="Label")
+    open_bookmarks_panel(page)
+    label = bookmarks_panel(page).get_by_role("textbox", name="Label")
     discard = page.get_by_role("dialog", name="Discard your changes?")
 
-    panel(page).get_by_role("button", name="Edit Bare").click()
-    panel(page).get_by_role("button", name="Edit The lama").click()  # nothing changed: no question
+    bookmarks_panel(page).get_by_role("button", name="Edit Bare").click()
+    bookmarks_panel(page).get_by_role("button", name="Edit The lama").click()  # nothing changed: no question
     expect(label).to_have_value("The lama")
 
-    panel(page).get_by_role("textbox", name="Note").fill("Changed")
-    panel(page).get_by_role("button", name="Edit Bare").click()
+    bookmarks_panel(page).get_by_role("textbox", name="Note").fill("Changed")
+    bookmarks_panel(page).get_by_role("button", name="Edit Bare").click()
     discard.get_by_role("button", name="Keep editing").click()
     expect(discard).to_be_hidden()
-    expect(panel(page).get_by_role("textbox", name="Note")).to_have_value("Changed")
+    expect(bookmarks_panel(page).get_by_role("textbox", name="Note")).to_have_value("Changed")
 
-    panel(page).get_by_role("button", name="Edit Bare").click()
+    bookmarks_panel(page).get_by_role("button", name="Edit Bare").click()
     discard.get_by_role("button", name="Discard").click()
     expect(label).to_have_value("Bare")
-    expect(panel(page).get_by_role("textbox", name="Note")).to_have_value("")
+    expect(bookmarks_panel(page).get_by_role("textbox", name="Note")).to_have_value("")
 
 
 def test_a_delete_that_fails_keeps_the_bookmark_and_the_open_edit(page: Page, library, serve):
@@ -323,16 +319,16 @@ def test_a_delete_that_fails_keeps_the_bookmark_and_the_open_edit(page: Page, li
     bookmark(page, base_url, "Kim", 7, "The lama")
     page.goto(base_url)
     open_book(page, "Kim")
-    open_panel(page)
+    open_bookmarks_panel(page)
     page.route("**/bookmarks/*", lambda route: route.abort() if route.request.method == "DELETE" else route.fallback())
 
-    panel(page).get_by_role("button", name="Edit The lama").click()
-    panel(page).get_by_role("textbox", name="Note").fill("Half written")
-    panel(page).get_by_role("button", name="Delete Bare").click()
+    bookmarks_panel(page).get_by_role("button", name="Edit The lama").click()
+    bookmarks_panel(page).get_by_role("textbox", name="Note").fill("Half written")
+    bookmarks_panel(page).get_by_role("button", name="Delete Bare").click()
 
-    expect(panel(page)).to_contain_text("Couldn't delete the Bookmark")
-    expect(panel(page).get_by_role("button", name="Bare, page 2")).to_be_visible()
-    expect(panel(page).get_by_role("textbox", name="Note")).to_have_value("Half written")
+    expect(bookmarks_panel(page)).to_contain_text("Couldn't delete the Bookmark")
+    expect(bookmarks_panel(page).get_by_role("button", name="Bare, page 2")).to_be_visible()
+    expect(bookmarks_panel(page).get_by_role("textbox", name="Note")).to_have_value("Half written")
 
 
 def test_a_rows_name_carries_the_first_line_of_its_note(page: Page, library, serve):
@@ -341,7 +337,7 @@ def test_a_rows_name_carries_the_first_line_of_its_note(page: Page, library, ser
     bookmark_with_note(page, base_url, "Kim", 7, "The lama", "\r\n  He seeks the River.\r\nKim follows.")
     page.goto(base_url)
     open_book(page, "Kim")
-    open_panel(page)
+    open_bookmarks_panel(page)
 
-    expect(panel(page).get_by_role("button", name="The lama, page 7: He seeks the River.", exact=True)).to_be_visible()
+    expect(bookmarks_panel(page).get_by_role("button", name="The lama, page 7: He seeks the River.", exact=True)).to_be_visible()
     expect(bookmark_rows(page)).not_to_contain_text("Kim follows")

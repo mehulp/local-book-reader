@@ -48,6 +48,10 @@ def test_the_server_answers_only_to_its_local_names(library, start_app):
     client = start_app()
 
     assert client.get("/api/health", headers={"host": "localhost:47231"}).status_code == 200
+    assert client.get("/api/health", headers={"host": "127.0.0.1:47231"}).status_code == 200
+    # Its own names at another port are another program, and so is no port at all (80).
+    for host in ["127.0.0.1:1", "localhost:47232", "127.0.0.1", "localhost", "me@127.0.0.1:47231", ""]:
+        assert client.get("/api/health", headers={"host": host}).status_code == 400, host
     # A page elsewhere whose name now points at 127.0.0.1 (DNS rebinding):
     assert client.get("/api/books", headers={"host": "attacker.example:47231"}).status_code == 400
     assert client.post("/api/shutdown", headers={"host": "attacker.example", **STOP}).status_code == 400

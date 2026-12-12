@@ -7,9 +7,8 @@ import re
 import pytest
 from playwright.sync_api import BrowserType, Page, expect
 
-from tests.browser.reader_ui import open_book, show_shelf
+from tests.browser.reader_ui import bookmark_rows, bookmarks_panel, open_book, open_bookmarks_panel, show_shelf
 from tests.browser.tailscale_serve import TailscaleServe, make_certificate
-from tests.browser.test_bookmarks import bookmark_rows, open_panel, panel
 from tests.conftest import FakeFolderPicker
 
 TAILNET = "pc.tailnet.ts.net"
@@ -39,16 +38,16 @@ def test_the_reader_works_from_another_device_without_the_folder_picker(
     library.pdf("Fiction/Kim.pdf", pages=5, text="Kim")
     with TailscaleServe(*certificate) as tailscale:
         base_url = serve(allowed_hosts=(f"{TAILNET}:{tailscale.port}",), folder_picker=FakeFolderPicker())
-        tailscale.target_port = int(base_url.rsplit(":", 1)[1])
+        tailscale.forward_to(base_url)
         remote_url = f"https://{TAILNET}:{tailscale.port}/"
 
         remote_page.goto(remote_url)
         assert remote_page.evaluate("location.origin") == remote_url.rstrip("/")
         open_book(remote_page, "Kim")
-        open_panel(remote_page)
-        panel(remote_page).get_by_role("button", name="Bookmark this page").click()
-        panel(remote_page).get_by_role("textbox", name="Label").fill("The lama")
-        panel(remote_page).get_by_role("button", name="Save").click()
+        open_bookmarks_panel(remote_page)
+        bookmarks_panel(remote_page).get_by_role("button", name="Bookmark this page").click()
+        bookmarks_panel(remote_page).get_by_role("textbox", name="Label").fill("The lama")
+        bookmarks_panel(remote_page).get_by_role("button", name="Save").click()
         expect(bookmark_rows(remote_page)).to_have_text([re.compile(r"p\. 1\s*The lama")])
 
         show_shelf(remote_page)
@@ -63,14 +62,14 @@ def test_the_reader_works_from_another_device_without_the_folder_picker(
         expect(page.get_by_role("dialog", name="Settings").get_by_role("button", name="Browse…")).to_be_visible()
         page.get_by_role("dialog", name="Settings").get_by_role("button", name="Close").click()
         open_book(page, "Kim")
-        open_panel(page)
+        open_bookmarks_panel(page)
         expect(bookmark_rows(page)).to_have_text([re.compile(r"p\. 1\s*The lama")])
 
 
 def test_without_allowed_hosts_the_tailnet_address_is_refused(remote_page: Page, library, serve, certificate):
     library.pdf("Fiction/Kim.pdf")
     with TailscaleServe(*certificate) as tailscale:
-        tailscale.target_port = int(serve().rsplit(":", 1)[1])
+        tailscale.forward_to(serve())
 
         response = remote_page.goto(f"https://{TAILNET}:{tailscale.port}/")
 

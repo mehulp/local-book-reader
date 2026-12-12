@@ -11,7 +11,7 @@ import pytest
 import uvicorn
 
 from reader.app import WEB
-from reader.config import Config
+from reader.config import AllowedHost, Config
 from reader.server import build_server
 
 
@@ -34,7 +34,9 @@ def serve(config: Config, config_file: Path) -> Iterator[Callable[..., str]]:
         allowed_hosts: tuple[str, ...] = (),
     ) -> str:
         port = _free_port()
-        server_config = dataclasses.replace(config, port=port, allowed_hosts=allowed_hosts)
+        server_config = dataclasses.replace(
+            config, port=port, allowed_hosts=tuple(map(AllowedHost.parse, allowed_hosts))
+        )
         clocks = {"clock": clock, "heartbeat_clock": heartbeat_clock}
         server = build_server(
             server_config,

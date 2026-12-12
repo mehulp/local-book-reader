@@ -12,8 +12,7 @@ from pathlib import Path, PurePosixPath
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
@@ -94,10 +93,11 @@ def create_app(
 
     app = FastAPI(title="Local Book Reader", lifespan=lifespan, docs_url=None, redoc_url=None)
     hosts = Hosts.of(config)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts.names())
 
     @app.middleware("http")
     async def own_pages_only(request: Request, call_next):
+        if not hosts.is_own_host(request.headers.get("host", "")):
+            return PlainTextResponse("Invalid host header", status_code=400)
         origin = request.headers.get("origin")
         if request.method not in SAFE_METHODS and origin is not None:
             if not hosts.is_own_origin(origin):

@@ -3,6 +3,7 @@ mode), a foreign process, one that doesn't answer, or nothing on the port, and t
 HTTP between them. Also its Background Mode shortcuts, --background and --stop (ADR 0007)."""
 
 import dataclasses
+import http.client
 import http.server
 import json
 import socket
@@ -292,15 +293,29 @@ def test_settings_of_the_wrong_kind_are_reported(settings):
     assert str(settings) in windows.errors[0]
 
 
-def test_an_allowed_host_that_isnt_a_plain_name_is_reported_saying_why(settings):
-    settings.write_text(settings.read_text() + "allowed_hosts = ['https://pc.tailnet.ts.net']\n")
+@pytest.mark.parametrize(
+    ("value", "says"),
+    [
+        ("['https://pc.tailnet.ts.net']", "'https://pc.tailnet.ts.net' has a scheme"),
+        ("['pc.tailnet.ts.net/reader']", "has a path"),
+        ("['*.tailnet.ts.net']", "has a wildcard"),
+        ("['pc tailnet']", "isn't a host name"),
+        ("['pc.tailnet.ts.net:70000']", "isn't a host name"),
+        ("['localhost']", "the reader's own names"),
+        ("['127.0.0.1:47231']", "the reader's own names"),
+        ("[47231]", "isn't a host name"),
+        ("'pc.tailnet.ts.net'", "must be a list"),
+    ],
+)
+def test_an_allowed_host_that_isnt_a_plain_name_is_reported_saying_why(settings, value, says):
+    settings.write_text(settings.read_text() + f"allowed_hosts = {value}\n")
     windows = FakeWindows()
 
     assert run(windows, settings) == 1
 
     [message] = windows.errors
     assert str(settings) in message
-    assert "'https://pc.tailnet.ts.net' has a scheme" in message
+    assert says in message
     assert windows.calls == []
 
 
@@ -446,8 +461,11 @@ def test_a_background_server_outlasts_the_heartbeat_limit_until_the_stop_shortcu
     assert not is_listening(port)
 
 
-def test_the_background_shortcut_runs_the_real_server_in_background_mode_until_stopped(settings, port):
-    """The command the launcher runs, run for real: `python -m reader ... --background`."""
+@pytest.fixture
+def real_backend():
+    """A fake Windows layer whose backend is the real one: the command the launcher gives
+    it, run as a process (`python -m reader --config ...`), reading the settings file."""
+    windows = FakeWindows()
     processes: list[subprocess.Popen] = []
 
     def start_process(command, log_file):
@@ -455,17 +473,39 @@ def test_the_background_shortcut_runs_the_real_server_in_background_mode_until_s
             processes.append(subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, cwd=REPO))
         return processes[-1]
 
-    windows = FakeWindows()
     windows.start_backend = start_process
-    try:
-        assert run(windows, settings, mode=BACKGROUND) == 0, (settings.parent / "server.log").read_text()
+    windows.processes = processes
+    yield windows
+    for process in processes:
+        process.kill()
 
-        assert health(port)["background"] is True
-        assert run(FakeWindows(), settings, mode=STOP) == 0
-        assert processes[0].wait(timeout=10) == 0  # it shut down cleanly
+
+def test_the_background_shortcut_runs_the_real_server_in_background_mode_until_stopped(settings, port, real_backend):
+    assert run(real_backend, settings, mode=BACKGROUND) == 0, (settings.parent / "server.log").read_text()
+
+    assert health(port)["background"] is True
+    assert run(FakeWindows(), settings, mode=STOP) == 0
+    assert real_backend.processes[0].wait(timeout=10) == 0  # it shut down cleanly
+
+
+def test_the_real_server_answers_the_allowed_hosts_in_its_settings(settings, port, real_backend):
+    settings.write_text(settings.read_text() + "allowed_hosts = ['PC.Tailnet.ts.net:8443']\n")
+
+    assert run(real_backend, settings, mode=BACKGROUND) == 0, (settings.parent / "server.log").read_text()
+
+    assert status_for_host(port, "pc.tailnet.ts.net:8443") == 200  # read lower-cased, at its port
+    assert status_for_host(port, "pc.tailnet.ts.net") == 400
+    assert status_for_host(port, "elsewhere.tailnet.ts.net:8443") == 400
+    assert run(FakeWindows(), settings, mode=STOP) == 0
+
+
+def status_for_host(port: int, host: str) -> int:
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        connection.request("GET", "/api/health", headers={"Host": host})
+        return connection.getresponse().status
     finally:
-        for process in processes:
-            process.kill()
+        connection.close()
 
 
 @pytest.mark.parametrize("mode", [BACKGROUND, STOP])

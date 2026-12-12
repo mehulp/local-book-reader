@@ -30,7 +30,7 @@ class Config:
     library_root: Path
     excluded_folders: tuple[str, ...] = DEFAULT_EXCLUDED_FOLDERS
     port: int = DEFAULT_PORT
-    allowed_hosts: tuple[str, ...] = ()  # as `allowed_host` gives them
+    allowed_hosts: tuple["AllowedHost", ...] = ()
 
     @property
     def reader_state_dir(self) -> Path:
@@ -57,34 +57,46 @@ def load_config(path: Path | None = None) -> Config:
         library_root=Path(data["library_root"]),
         excluded_folders=tuple(data.get("excluded_folders", DEFAULT_EXCLUDED_FOLDERS)),
         port=int(data.get("port", DEFAULT_PORT)),
-        allowed_hosts=tuple(allowed_host(entry) for entry in _list_of(data.get("allowed_hosts", []))),
+        allowed_hosts=tuple(AllowedHost.parse(entry) for entry in _list_of(data.get("allowed_hosts", []))),
     )
 
 
-def allowed_host(entry: object) -> str:
-    """An `allowed_hosts` entry, lower-cased, as the browser's address bar shows the name
-    `tailscale serve` answers on: `pc.tailnet.ts.net`, or `pc.tailnet.ts.net:8443` if it
-    isn't on 443. Anything else is refused, saying why, so a mistake can't quietly let in
-    more than was meant."""
-    if not isinstance(entry, str):
-        raise ValueError(f"allowed_hosts: {entry!r} isn't a host name in quotes, such as 'pc.tailnet.ts.net'")
-    host = entry.strip().lower()
-    example = "Give the name alone, as in 'pc.tailnet.ts.net'"
-    if "://" in host:
-        raise ValueError(f"allowed_hosts: {entry!r} has a scheme. {example}, without https://.")
-    if "/" in host:
-        raise ValueError(f"allowed_hosts: {entry!r} has a path. {example}, with nothing after it.")
-    if "*" in host:
-        raise ValueError(f"allowed_hosts: {entry!r} has a wildcard. List each name in full.")
-    match = HOST_ENTRY.fullmatch(host)
-    if not match or (match["port"] and not 0 < int(match["port"]) < 65536):
-        raise ValueError(f"allowed_hosts: {entry!r} isn't a host name. {example}, with ':port' after it if needed.")
-    if match["name"] in LOCAL_NAMES:
-        raise ValueError(
-            f"allowed_hosts: {entry!r} is one of the reader's own names, always answered to. "
-            "Listing it would make the reader's own window look like another device."
-        )
-    return host
+@dataclass(frozen=True)
+class AllowedHost:
+    """An `allowed_hosts` entry: the name `tailscale serve` answers on, and its port (443
+    unless the entry says otherwise), as the browser's address bar shows them:
+    `pc.tailnet.ts.net`, or `pc.tailnet.ts.net:8443`."""
+
+    name: str
+    port: int = 443
+
+    @classmethod
+    def parse(cls, entry: object) -> "AllowedHost":
+        """Lower-cased. Anything but a plain name, with perhaps a port, is refused, saying
+        why, so a mistake can't quietly let in more than was meant."""
+        if not isinstance(entry, str):
+            raise ValueError(f"allowed_hosts: {entry!r} isn't a host name in quotes, such as 'pc.tailnet.ts.net'")
+        host = entry.strip().lower()
+        example = "Give the name alone, as in 'pc.tailnet.ts.net'"
+        if "://" in host:
+            raise ValueError(f"allowed_hosts: {entry!r} has a scheme. {example}, without https://.")
+        if "/" in host:
+            raise ValueError(f"allowed_hosts: {entry!r} has a path. {example}, with nothing after it.")
+        if "*" in host:
+            raise ValueError(f"allowed_hosts: {entry!r} has a wildcard. List each name in full.")
+        match = HOST_ENTRY.fullmatch(host)
+        port = int(match["port"]) if match and match["port"] else 443
+        if not match or not 0 < port < 65536:
+            raise ValueError(f"allowed_hosts: {entry!r} isn't a host name. {example}, with ':port' after it if needed.")
+        if match["name"] in LOCAL_NAMES:
+            raise ValueError(
+                f"allowed_hosts: {entry!r} is one of the reader's own names, always answered to. "
+                "Listing it would make the reader's own window look like another device."
+            )
+        return cls(match["name"], port)
+
+    def __str__(self) -> str:
+        return self.name if self.port == 443 else f"{self.name}:{self.port}"
 
 
 def _list_of(value: object) -> list:

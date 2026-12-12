@@ -20,7 +20,7 @@ def test_without_allowed_hosts_a_tailnet_name_is_refused_as_before(library, star
     client = start_app()
 
     assert client.get("/api/books", headers={"host": TAILNET}).status_code == 400
-    assert client.post("/api/heartbeat", headers={"host": "127.0.0.1", "origin": f"https://{TAILNET}"}).status_code == 403
+    assert client.post("/api/heartbeat", headers={"origin": f"https://{TAILNET}"}).status_code == 403
 
 
 def test_an_allowed_host_is_answered_and_its_https_pages_may_change_things(library, config, start_app):
@@ -53,12 +53,23 @@ def test_any_other_origin_is_refused(library, start_app, origin):
     assert client.post("/api/heartbeat", headers=remote(origin=origin)).status_code == 403
 
 
-def test_an_allowed_host_on_another_port_is_answered_at_that_port_only(library, start_app):
+def test_an_allowed_host_is_answered_at_its_port_only(library, start_app):
+    client = start_app(allowed_hosts=(TAILNET,))  # Serve on 443, its default
+
+    for host in [TAILNET, f"{TAILNET}:443"]:
+        assert client.get("/api/health", headers={"host": host}).status_code == 200
+    for host in [f"{TAILNET}:8443", f"{TAILNET}:80", f"{TAILNET}:47231", f"me@{TAILNET}"]:
+        assert client.get("/api/health", headers={"host": host}).status_code == 400, host
+
+
+def test_an_allowed_host_on_another_port_is_answered_and_trusted_at_that_port_only(library, start_app):
     client = start_app(allowed_hosts=(f"{TAILNET}:8443",))
 
     assert client.get("/api/health", headers={"host": f"{TAILNET}:8443"}).status_code == 200
-    assert client.post("/api/heartbeat", headers=remote(origin=f"https://{TAILNET}:8443")).status_code == 200
-    assert client.post("/api/heartbeat", headers=remote(origin=f"https://{TAILNET}")).status_code == 403
+    assert client.get("/api/health", headers={"host": TAILNET}).status_code == 400
+    assert client.get("/api/health", headers={"host": f"{TAILNET}:9999"}).status_code == 400
+    assert client.post("/api/heartbeat", headers=remote(host=f"{TAILNET}:8443", origin=f"https://{TAILNET}:8443")).status_code == 200
+    assert client.post("/api/heartbeat", headers=remote(host=f"{TAILNET}:8443", origin=f"https://{TAILNET}")).status_code == 403
 
 
 def test_if_serve_rewrites_the_host_the_origin_still_decides(library, config, start_app):
@@ -104,41 +115,3 @@ def test_everything_else_works_from_another_device(library, start_app, config_fi
     saved = client.post("/api/settings/library-root", json={"path": str(other_library.root)}, headers=remote())
     assert saved.json()["saved_library_root"] == str(other_library.root)
     assert load_config(config_file).library_root == other_library.root
-
-
-def test_allowed_hosts_are_read_from_the_settings_lower_cased(tmp_path):
-    path = tmp_path / "config.toml"
-    path.write_text("library_root = 'E:\\\\Pdf books'\nallowed_hosts = ['PC.Tailnet.ts.net', 'pc.tailnet.ts.net:8443']\n")
-
-    assert load_config(path).allowed_hosts == ("pc.tailnet.ts.net", "pc.tailnet.ts.net:8443")
-
-
-def test_without_allowed_hosts_there_are_none(tmp_path):
-    path = tmp_path / "config.toml"
-    path.write_text("library_root = 'E:\\\\Pdf books'\n")
-
-    assert load_config(path).allowed_hosts == ()
-
-
-@pytest.mark.parametrize(
-    ("value", "says"),
-    [
-        ("['https://pc.tailnet.ts.net']", "has a scheme"),
-        ("['pc.tailnet.ts.net/reader']", "has a path"),
-        ("['*.tailnet.ts.net']", "has a wildcard"),
-        ("['pc tailnet']", "isn't a host name"),
-        ("['pc.tailnet.ts.net:70000']", "isn't a host name"),
-        ("['localhost']", "the reader's own names"),
-        ("['127.0.0.1:47231']", "the reader's own names"),
-        ("[47231]", "isn't a host name"),
-        ("'pc.tailnet.ts.net'", "must be a list"),
-    ],
-)
-def test_an_allowed_host_that_isnt_a_plain_name_is_refused_saying_why(tmp_path, value, says):
-    path = tmp_path / "config.toml"
-    path.write_text(f"library_root = 'E:\\\\Pdf books'\nallowed_hosts = {value}\n")
-
-    with pytest.raises(ValueError, match="allowed_hosts") as refused:
-        load_config(path)
-
-    assert says in str(refused.value)

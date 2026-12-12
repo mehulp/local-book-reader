@@ -29,7 +29,9 @@ def make_certificate(folder: Path, name: str) -> tuple[Path, Path]:
 
 
 class TailscaleServe:
-    """Listens on a free port of 127.0.0.1 over HTTPS; set `target_port` to the reader's."""
+    """Listens on a free port of 127.0.0.1 over HTTPS (`port`), and passes requests on to
+    the reader at the address given to `forward_to`. Its port is known first, so the reader
+    can be told its allowed host before it starts."""
 
     def __init__(self, certificate: Path, key: str | Path):
         self.target_port: int | None = None
@@ -90,6 +92,10 @@ class TailscaleServe:
 
         self._server = Server(("127.0.0.1", 0), Forward)
         self.port = self._server.server_address[1]
+
+    def forward_to(self, base_url: str) -> None:
+        """Pass requests on to the reader's server at `base_url` (http://127.0.0.1:<port>)."""
+        self.target_port = int(base_url.rsplit(":", 1)[1])
 
     def __enter__(self) -> "TailscaleServe":
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
