@@ -1,6 +1,6 @@
 # The Dictionary is a read-only WordNet SQLite file, built once and deployed with the app
 
-**Status (2026-12-12):** proposed with the Phase 4 spec (#45). It becomes binding once that spec is agreed.
+**Status (2026-12-12):** accepted with the Phase 4 spec (#45).
 
 Phase 4 adds word lookups (definitions, parts of speech and synonyms) while reading. The reader is offline, so the data must ship with it.
 

@@ -1,6 +1,6 @@
 # Background Mode, and remote access through `tailscale serve` with the server still on localhost
 
-**Status (2026-12-12):** proposed with the Phase 4 spec (#45). It becomes binding once that spec is agreed.
+**Status (2026-12-12):** accepted with the Phase 4 spec (#45). The Host check is an Origin allowlist, as below. Whether `tailscale serve` passes the browser's Host through is still to be confirmed on the real setup, and recorded here.
 
 Phase 4 lets me read on my iPad from the Library on my Windows PC. That needs two things ADR 0003 ruled out: a server that keeps running with no reader window open, and requests that don't come from `127.0.0.1` in the address bar.
 

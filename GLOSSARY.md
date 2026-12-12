@@ -93,7 +93,7 @@ A page in a **Book** that the reader has saved, with a short label (by default "
 _Avoid_: favourite, pin, marker
 
 **Note**:
-The plain text on a **Bookmark**: what struck the reader on that page, as long as they need (up to 20,000 characters), kept as written, with no formatting. It is optional, not a separate kind of thing: a **Bookmark** without one has an empty **Note**. Deleting a **Bookmark** that has a **Note** deletes the **Note** too, so the reader is asked first; one without is deleted at once.
+The plain text on a **Bookmark**: what struck the reader on that page, as long as they need (up to 20,000 characters), kept as written, with no formatting. It is optional, not a separate kind of thing: a **Bookmark** without one has an empty **Note**. Deleting a **Bookmark** that has a **Note** deletes the **Note** too, so the reader is asked first; one without is deleted at once. A new **Bookmark**'s **Note** can open with a *quote* of the text selected in the viewer. Once saved, a quote is ordinary **Note** text.
 _Avoid_: annotation, comment, highlight
 
 **Reader Tab**:
@@ -103,3 +103,17 @@ _Avoid_: window, session, pane
 **Reader State**:
 Everything the reader remembers about reading activity (**Reading Positions**, open **Reader Tabs**), kept beside the **Library** so it is backed up with it.
 _Avoid_: settings, profile, cache
+
+**Dictionary**:
+The offline English word data (Open English WordNet) deployed with the app, and the lookup that shows a word's definitions and synonyms while reading. It is not part of the **Reader State** and makes no internet calls (ADR 0008).
+_Avoid_: glossary, thesaurus, lookup service
+
+### Running the reader
+
+**Background Mode**:
+The reader's server running with no reader window and no heartbeat shutdown, until it is stopped from its Start-menu shortcut or by a deploy (ADR 0007).
+_Avoid_: service, daemon, headless mode
+
+**Remote Access**:
+Using the reader from another device, such as an iPad, through `tailscale serve` and a name listed in `allowed_hosts`. The server itself stays on localhost (ADR 0007).
+_Avoid_: remote mode, sharing, cloud access
