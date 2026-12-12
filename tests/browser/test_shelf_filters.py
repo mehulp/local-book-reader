@@ -2,7 +2,7 @@
 
 from playwright.sync_api import Page, expect
 
-from tests.browser.reader_ui import save_reading_position, shelf_card, show_shelf
+from tests.browser.reader_ui import book_titled, save_reading_position, shelf_card, show_shelf
 
 
 def shelf_titles(page: Page):
@@ -76,8 +76,7 @@ def test_a_book_found_by_search_opens(page: Page, library, serve):
 def test_continue_reading_steps_aside_while_the_shelf_is_narrowed(page: Page, library, serve):
     build(library)
     base_url = serve()
-    kim = next(book for book in page.request.get(f"{base_url}/api/books").json()["books"] if book["title"] == "Kim")
-    save_reading_position(page, base_url, kim, 2)
+    save_reading_position(page, base_url, book_titled(page, base_url, "Kim"), 2)
     page.goto(base_url)
     continue_row = page.get_by_role("region", name="Continue Reading")
     expect(continue_row).to_be_visible()

@@ -5,6 +5,7 @@ import re
 from playwright.sync_api import Page, expect
 
 from tests.browser.reader_ui import (
+    bookmark,
     bookmark_rows,
     bookmarks_panel,
     open_book,
@@ -21,13 +22,6 @@ from tests.browser.test_reading_position import (
     wait_for_save,
     wait_until_page_top_is,
 )
-
-
-def bookmark(page: Page, base_url: str, title: str, number: int, label: str) -> None:
-    """Bookmark a page of the Book through the API, before the test opens the reader."""
-    book = next(book for book in page.request.get(f"{base_url}/api/books").json()["books"] if book["title"] == title)
-    body = {"format": "pdf", "locator": {"type": "page", "value": number}, "label": label}
-    assert page.request.post(f"{base_url}/api/books/{book['book_id']}/bookmarks", data=body).ok
 
 
 def viewer_page_number(page: Page) -> int:
@@ -77,8 +71,7 @@ def test_a_bookmark_clicked_while_the_book_restores_waits_for_the_restore(page: 
     base_url = serve()
     kim = page.request.get(f"{base_url}/api/books").json()["books"][0]
     save_reading_position(page, base_url, kim, 5, 0.5)
-    body = {"format": "pdf", "locator": {"type": "page", "value": 9}, "label": "The Great Game"}
-    assert page.request.post(f"{base_url}/api/books/{kim['book_id']}/bookmarks", data=body).ok
+    bookmark(page, base_url, "Kim", 9, "The Great Game")
     saves = record_saves(page)
     held = []
     page.route(
@@ -218,9 +211,7 @@ def test_a_bare_bookmark_is_deleted_at_once_and_one_with_a_note_asks_first(page:
     library.pdf("Fiction/Kim.pdf", pages=10)
     base_url = serve()
     bookmark(page, base_url, "Kim", 2, "Bare")
-    kim = page.request.get(f"{base_url}/api/books").json()["books"][0]
-    body = {"format": "pdf", "locator": {"type": "page", "value": 7}, "label": "The lama", "note": "Keep this"}
-    assert page.request.post(f"{base_url}/api/books/{kim['book_id']}/bookmarks", data=body).ok
+    bookmark(page, base_url, "Kim", 7, "The lama", "Keep this")
     page.goto(base_url)
     open_book(page, "Kim")
     open_bookmarks_panel(page)
@@ -246,12 +237,6 @@ def test_a_bare_bookmark_is_deleted_at_once_and_one_with_a_note_asks_first(page:
     expect(bookmarks_panel(page).get_by_role("button", name="Bookmark this page")).to_be_focused()
 
 
-def bookmark_with_note(page: Page, base_url: str, title: str, number: int, label: str, note: str) -> None:
-    book = next(book for book in page.request.get(f"{base_url}/api/books").json()["books"] if book["title"] == title)
-    body = {"format": "pdf", "locator": {"type": "page", "value": number}, "label": label, "note": note}
-    assert page.request.post(f"{base_url}/api/books/{book['book_id']}/bookmarks", data=body).ok
-
-
 def test_an_unsaved_edit_outlasts_a_reload_of_the_list_the_panel_closing_and_a_tab_switch(
     page: Page, library, serve
 ):
@@ -259,7 +244,7 @@ def test_an_unsaved_edit_outlasts_a_reload_of_the_list_the_panel_closing_and_a_t
     library.pdf("Fiction/Amy.pdf", pages=10)
     base_url = serve()
     bookmark(page, base_url, "Kim", 2, "Bare")
-    bookmark_with_note(page, base_url, "Kim", 7, "The lama", "A Note")
+    bookmark(page, base_url, "Kim", 7, "The lama", "A Note")
     page.goto(base_url)
     open_book(page, "Amy")
     open_book(page, "Kim")
@@ -289,7 +274,7 @@ def test_editing_another_bookmark_asks_before_discarding_changes(page: Page, lib
     library.pdf("Fiction/Kim.pdf", pages=10)
     base_url = serve()
     bookmark(page, base_url, "Kim", 2, "Bare")
-    bookmark_with_note(page, base_url, "Kim", 7, "The lama", "A Note")
+    bookmark(page, base_url, "Kim", 7, "The lama", "A Note")
     page.goto(base_url)
     open_book(page, "Kim")
     open_bookmarks_panel(page)
@@ -334,7 +319,7 @@ def test_a_delete_that_fails_keeps_the_bookmark_and_the_open_edit(page: Page, li
 def test_a_rows_name_carries_the_first_line_of_its_note(page: Page, library, serve):
     library.pdf("Fiction/Kim.pdf", pages=10)
     base_url = serve()
-    bookmark_with_note(page, base_url, "Kim", 7, "The lama", "\r\n  He seeks the River.\r\nKim follows.")
+    bookmark(page, base_url, "Kim", 7, "The lama", "\r\n  He seeks the River.\r\nKim follows.")
     page.goto(base_url)
     open_book(page, "Kim")
     open_bookmarks_panel(page)

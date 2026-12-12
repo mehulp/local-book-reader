@@ -4,37 +4,43 @@ and a Bookmarks panel that slides over the viewer in portrait. Played by Chromiu
 iPad's screen, touch and no hover; Safari itself is checked by hand (#53). On the PC,
 nothing changes."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 import pytest
 from playwright.sync_api import Browser, Locator, Page, Playwright, expect
 
 from tests.browser.reader_ui import (
+    book_titled,
+    bookmark,
     bookmark_rows,
     bookmarks_panel,
-    continue_card,
+    continue_item,
     open_book,
     open_bookmarks_panel,
     save_reading_position,
     shelf_card,
     show_shelf,
 )
+from tests.browser.test_duplicates import build as build_duplicates
+from tests.browser.test_duplicates import open_duplicates
 
 PORTRAIT = {"width": 820, "height": 1180}  # an iPad Air's screen, in CSS pixels
 LANDSCAPE = {"width": 1180, "height": 820}
+NARROWEST = {"width": 768, "height": 1024}  # an iPad mini in portrait
+WIDEST = {"width": 1366, "height": 1024}  # a 12.9" iPad Pro in landscape
 TOUCH_TARGET = 44  # CSS pixels, Apple's minimum
-LONG_TITLES = [
-    ("Fiction/The Remarkable and Exceedingly Long Adventures of Huckleberry Finn - Mark Twain.pdf"),
-    ("Fiction/Read/Kim - Rudyard Kipling.pdf"),
-    ("Non-fiction/Shivaji and His Times, with a Very Long Subtitle Indeed - Jadunath Sarkar.pdf"),
-    ("Non-fiction/A History of the Peloponnesian War in Eight Books - Thucydides and Richard Crawley.pdf"),
-    ("Poetry/Collected Poems.pdf"),
-    ("Uncategorised Book With A Name That Goes On And On Without Any Author At All.pdf"),
+BOOK_FILES_WITH_LONG_TITLES = [
+    "Fiction/The Remarkable and Exceedingly Long Adventures of Huckleberry Finn - Mark Twain.pdf",
+    "Fiction/Read/Kim - Rudyard Kipling.pdf",
+    "Non-fiction/Shivaji and His Times, with a Very Long Subtitle Indeed - Jadunath Sarkar.pdf",
+    "Non-fiction/A History of the Peloponnesian War in Eight Books - Thucydides and Richard Crawley.pdf",
+    "Poetry/Collected Poems.pdf",
+    "Uncategorised Book With A Name That Goes On And On Without Any Author At All.pdf",
 ]
 
 
 @pytest.fixture
-def ipad(browser: Browser, playwright: Playwright) -> Callable[..., Page]:
+def ipad(browser: Browser, playwright: Playwright) -> Iterator[Callable[..., Page]]:
     """A page as on an iPad: its screen size, touch, and no hover."""
     device = {key: value for key, value in playwright.devices["iPad (gen 7)"].items() if key != "default_browser_type"}
     contexts = []
@@ -55,7 +61,15 @@ def shelf_item(page: Page, title: str) -> Locator:
 
 
 def opacity(element: Locator) -> float:
-    return float(element.evaluate("element => getComputedStyle(element).opacity"))
+    """How opaque the element looks: its own opacity times its ancestors', as opacity isn't
+    inherited (a Bookmark row hides its actions' wrapper, not each button)."""
+    return element.evaluate(
+        """element => {
+            let seen = 1;
+            for (let node = element; node; node = node.parentElement) seen *= Number(getComputedStyle(node).opacity);
+            return seen;
+        }"""
+    )
 
 
 def assert_tappable(element: Locator) -> None:
@@ -66,7 +80,7 @@ def assert_tappable(element: Locator) -> None:
     assert box["width"] >= TOUCH_TARGET and box["height"] >= TOUCH_TARGET, box
 
 
-def no_sideways_scroll(page: Page) -> None:
+def assert_no_sideways_scroll(page: Page) -> None:
     widths = page.evaluate(
         """() => ({
             page: [document.documentElement.scrollWidth, document.documentElement.clientWidth],
@@ -77,23 +91,36 @@ def no_sideways_scroll(page: Page) -> None:
         assert scroll_width <= client_width, f"the {name} scrolls sideways: {scroll_width} > {client_width}"
 
 
-def start(page: Page, base_url: str, title: str) -> None:
+def start_reading(page: Page, base_url: str, title: str) -> None:
     """Put the Book in Continue Reading."""
-    book = next(book for book in page.request.get(f"{base_url}/api/books").json()["books"] if book["title"] == title)
-    save_reading_position(page, base_url, book, 2)
+    save_reading_position(page, base_url, book_titled(page, base_url, title), 2)
+
+
+def covers(element: Locator, other: Locator) -> bool:
+    """Whether the element is on top at its own centre, and that point lies over the other."""
+    box = element.bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    under = other.bounding_box()
+    on_top = element.evaluate(f"element => element.contains(document.elementFromPoint({x}, {y}))")
+    return on_top and under["x"] <= x <= under["x"] + under["width"] and under["y"] <= y <= under["y"] + under["height"]
 
 
 def test_mark_as_finished_and_delete_need_no_hover_and_are_big_enough_to_tap(ipad, library, serve):
     library.pdf("Fiction/Kim - Rudyard Kipling.pdf", pages=3)
     base_url = serve()
     page = ipad()
-    start(page, base_url, "Kim")
+    start_reading(page, base_url, "Kim")
     page.goto(base_url)
 
     card = shelf_item(page, "Kim")
     assert_tappable(card.get_by_role("button", name="Mark as Finished: Kim"))
     assert_tappable(card.get_by_role("button", name="Delete Kim"))
-    assert_tappable(continue_card(page, "Kim").locator("..").get_by_role("button", name="Mark as Finished: Kim"))
+    cover = shelf_card(page, "Kim").bounding_box()
+    actions = card.locator(".card-actions").bounding_box()
+    assert actions["y"] >= cover["y"] + cover["height"], "the actions sit over the card"
+    # A Continue Reading card has no Delete, by touch or with a mouse: only Mark as Finished.
+    assert_tappable(continue_item(page, "Kim").get_by_role("button", name="Mark as Finished: Kim"))
+    expect(continue_item(page, "Kim").get_by_role("button", name="Delete Kim")).to_have_count(0)
 
     page.get_by_role("button", name="List", exact=True).tap()
     row = page.get_by_role("table", name="Shelf").get_by_role("row").filter(has_text="Kim")
@@ -108,9 +135,7 @@ def test_a_bookmarks_edit_and_delete_need_no_hover(ipad, library, serve):
     library.pdf("Fiction/Kim.pdf", pages=5)
     base_url = serve()
     page = ipad()
-    kim = page.request.get(f"{base_url}/api/books").json()["books"][0]
-    body = {"format": "pdf", "locator": {"type": "page", "value": 3}, "label": "The lama"}
-    assert page.request.post(f"{base_url}/api/books/{kim['book_id']}/bookmarks", data=body).ok
+    bookmark(page, base_url, "Kim", 3, "The lama")
     page.goto(base_url)
     open_book(page, "Kim")
     open_bookmarks_panel(page)
@@ -124,51 +149,87 @@ def test_a_bookmarks_edit_and_delete_need_no_hover(ipad, library, serve):
     assert jump.bounding_box()["x"] + jump.bounding_box()["width"] <= edit.bounding_box()["x"]  # side by side
 
     row.get_by_role("button", name="Edit The lama").tap()
-    expect(bookmarks_panel(page).get_by_role("textbox", name="Label")).to_have_value("The lama")
+    label = bookmarks_panel(page).get_by_role("textbox", name="Label")
+    expect(label).to_have_value("The lama")
+    assert label.bounding_box()["height"] >= TOUCH_TARGET
 
 
-@pytest.mark.parametrize("viewport", [PORTRAIT, LANDSCAPE], ids=["portrait", "landscape"])
-def test_the_shelf_fits_without_scrolling_sideways(ipad, library, serve, viewport):
-    for path in LONG_TITLES:
-        library.pdf(path, pages=12)
+def test_the_settings_path_and_the_carry_over_box_are_big_enough_to_tap(ipad, library, serve):
+    build_duplicates(library)
+    base_url = serve()
+    page = ipad()
+    page.goto(base_url)
+    page.get_by_role("button", name="Settings", exact=True).tap()
+    path = page.get_by_role("dialog", name="Settings").get_by_role("textbox")
+    assert path.bounding_box()["height"] >= TOUCH_TARGET
+    page.keyboard.press("Escape")
+
+    books = page.request.get(f"{base_url}/api/duplicates").json()["sets"][0]["books"]
+    save_reading_position(page, base_url, books[0], 3)
+    page.reload()
+    view = open_duplicates(page)
+    view.get_by_role("button", name="The Stranger · Albert Camus · 2 copies").tap()
+    view.get_by_role("button", name="Move Fiction/Scans/The Stranger - Albert Camus (2).pdf to Duplicates").tap()
+    confirmation = page.get_by_role("dialog", name="Move The Stranger to Duplicates?")
+    carry_over = confirmation.locator("label").filter(has=page.get_by_role("checkbox"))
+    assert carry_over.bounding_box()["height"] >= TOUCH_TARGET
+    carry_over.get_by_text("Carry my place").tap()  # the label's text, not the small box itself
+    expect(confirmation.get_by_role("checkbox")).to_be_checked()
+
+
+@pytest.mark.parametrize(
+    "viewport", [NARROWEST, PORTRAIT, LANDSCAPE, WIDEST], ids=["narrowest", "portrait", "landscape", "widest"]
+)
+def test_the_shelf_and_the_top_bars_fit_without_scrolling_sideways(ipad, library, serve, viewport):
+    for book_file in BOOK_FILES_WITH_LONG_TITLES:
+        library.pdf(book_file, pages=12)
     base_url = serve()
     page = ipad(viewport)
-    start(page, base_url, "Collected Poems")  # not in a Read folder, so not Finished
+    start_reading(page, base_url, "Collected Poems")  # not in a Read folder, so not Finished
     page.goto(base_url)
-    expect(page.locator(".shelf-book")).to_have_count(len(LONG_TITLES))
+    expect(page.locator(".shelf-book")).to_have_count(len(BOOK_FILES_WITH_LONG_TITLES))
     expect(page.get_by_role("region", name="Continue Reading")).to_be_visible()
 
-    no_sideways_scroll(page)
-    for button in page.locator(".shelf-bar button, .shelf-bar select, .shelf-bar input").all():
-        assert button.bounding_box()["height"] >= TOUCH_TARGET, button.evaluate("e => e.outerHTML")
+    assert_no_sideways_scroll(page)
+    for control in page.locator(".shelf-bar button, .shelf-bar select, .shelf-bar input").all():
+        assert control.bounding_box()["height"] >= TOUCH_TARGET, control.evaluate("e => e.outerHTML")
 
     page.get_by_role("button", name="List", exact=True).tap()
     expect(page.get_by_role("table", name="Shelf")).to_be_visible()
-    no_sideways_scroll(page)
+    assert_no_sideways_scroll(page)
+
+    page.get_by_role("button", name="Collected Poems", exact=True).tap()  # the list's Title
+    expect(page.get_by_role("button", name="Bookmarks", exact=True)).to_be_visible()
+    assert_no_sideways_scroll(page)
+    for control in page.locator(".bar-button:visible").all():  # the Reader's top bar
+        box = control.bounding_box()
+        assert box["x"] + box["width"] <= viewport["width"], control.evaluate("e => e.outerHTML")
+        assert_tappable(control)
 
 
 def test_more_reader_tabs_than_fit_scroll_sideways_and_close_by_tap(ipad, library, serve):
-    for path in LONG_TITLES:
-        library.pdf(path)
+    for book_file in BOOK_FILES_WITH_LONG_TITLES:
+        library.pdf(book_file)
     page = ipad()
     page.goto(serve())
-    for opened in range(1, len(LONG_TITLES) + 1):
+    for opened in range(1, len(BOOK_FILES_WITH_LONG_TITLES) + 1):
         show_shelf(page)
         page.locator("#books .book").nth(opened - 1).tap()
         expect(page.locator(".reader-tab")).to_have_count(opened)
 
     strip = page.get_by_role("tablist", name="Reader Tabs")
-    expect(page.locator(".reader-tab")).to_have_count(len(LONG_TITLES))
+    expect(page.locator(".reader-tab")).to_have_count(len(BOOK_FILES_WITH_LONG_TITLES))
     assert strip.evaluate("strip => strip.scrollWidth > strip.clientWidth"), "the tabs all fit: nothing to scroll"
-    no_sideways_scroll(page)
+    assert_no_sideways_scroll(page)
 
-    last = page.locator(".reader-tab").last
-    close = last.locator(".close-tab")
+    close = page.locator(".reader-tab").last.locator(".close-tab")
+    strip.evaluate("strip => { strip.scrollLeft = 0; }")
+    assert close.bounding_box()["x"] >= strip.bounding_box()["x"] + strip.bounding_box()["width"], "already in view"
     close.scroll_into_view_if_needed()
+    assert strip.evaluate("strip => strip.scrollLeft") > 0  # the strip scrolled to bring it in
     assert_tappable(close)
-    assert strip.evaluate("strip => strip.scrollLeft") > 0  # scrolled to reach it
     close.tap()
-    expect(page.locator(".reader-tab")).to_have_count(len(LONG_TITLES) - 1)
+    expect(page.locator(".reader-tab")).to_have_count(len(BOOK_FILES_WITH_LONG_TITLES) - 1)
 
 
 def test_in_portrait_the_bookmarks_panel_slides_over_the_viewer(ipad, library, serve):
@@ -182,8 +243,7 @@ def test_in_portrait_the_bookmarks_panel_slides_over_the_viewer(ipad, library, s
     open_bookmarks_panel(page)
 
     assert viewers.bounding_box()["width"] == width
-    panel = bookmarks_panel(page).bounding_box()
-    assert panel["x"] + panel["width"] <= PORTRAIT["width"]
+    assert covers(bookmarks_panel(page), page.locator("iframe.viewer:not([hidden])"))
     assert_tappable(bookmarks_panel(page).get_by_role("button", name="Bookmark this page"))
 
 
@@ -200,14 +260,51 @@ def test_in_landscape_the_bookmarks_panel_still_sits_beside_the_viewer(ipad, lib
     assert viewers.bounding_box()["width"] == width - bookmarks_panel(page).bounding_box()["width"]
 
 
-def test_on_the_pc_quiet_actions_still_wait_for_hover_and_keep_their_size(page: Page, library, serve):
+def test_on_the_pc_quiet_actions_still_wait_for_hover_or_focus_and_keep_their_size(page: Page, library, serve):
     library.pdf("Fiction/Kim - Rudyard Kipling.pdf", pages=3)
+    library.pdf("Fiction/Amy.pdf", pages=3)
     page.set_viewport_size(LANDSCAPE)
     page.goto(serve())
-    card = shelf_item(page, "Kim")
-    finish = card.get_by_role("button", name="Mark as Finished: Kim")
+    finish = shelf_item(page, "Kim").get_by_role("button", name="Mark as Finished: Kim")
+    delete = shelf_item(page, "Amy").get_by_role("button", name="Delete Amy")
 
-    assert opacity(finish) == 0
+    assert opacity(finish) == 0 and opacity(delete) == 0
     assert finish.bounding_box()["height"] < TOUCH_TARGET
     shelf_card(page, "Kim").hover()
     assert opacity(finish) == 1
+    shelf_card(page, "Amy").focus()
+    page.keyboard.press("Tab")  # to Amy's Mark as Finished
+    page.keyboard.press("Tab")  # to Amy's Delete
+    expect(delete).to_be_focused()
+    assert opacity(delete) == 1
+
+
+def test_on_the_pc_a_bookmarks_actions_still_wait_for_hover(page: Page, library, serve):
+    library.pdf("Fiction/Kim.pdf", pages=5)
+    base_url = serve()
+    bookmark(page, base_url, "Kim", 3, "The lama")
+    page.set_viewport_size(LANDSCAPE)
+    page.goto(base_url)
+    open_book(page, "Kim")
+    open_bookmarks_panel(page)
+    expect(bookmark_rows(page)).to_have_count(1)
+    edit = bookmark_rows(page).first.get_by_role("button", name="Edit The lama")
+
+    page.evaluate("document.activeElement.blur()")  # shown on focus too, so take focus away
+    page.mouse.move(0, 0)
+    assert opacity(edit) == 0
+    bookmark_rows(page).first.hover()
+    assert opacity(edit) == 1
+
+
+def test_a_narrow_pc_window_still_gives_the_bookmarks_panel_its_width(page: Page, library, serve):
+    library.pdf("Fiction/Kim.pdf", pages=3)
+    page.set_viewport_size(PORTRAIT)  # as narrow as an iPad in portrait, but with a mouse
+    page.goto(serve())
+    open_book(page, "Kim")
+    viewers = page.locator("#viewers")
+    width = viewers.bounding_box()["width"]
+
+    open_bookmarks_panel(page)
+
+    assert viewers.bounding_box()["width"] == width - bookmarks_panel(page).bounding_box()["width"]
