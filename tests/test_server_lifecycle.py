@@ -84,41 +84,31 @@ class Stops:
         self.asked += 1
 
 
-def started(app) -> TestClient:
-    client = TestClient(app, base_url=LOCAL)
-    client.__enter__()
-    scan_finished(client)
-    return client
-
-
 def after_the_watch_has_looked() -> None:
     time.sleep(2.5)  # it looks at the silence about once a second
 
 
-def test_outside_background_mode_a_minute_of_silence_stops_the_server(library, config):
+def test_outside_background_mode_a_minute_of_silence_stops_the_server(library, start_app):
     stops, silence = Stops(), FakeTimer()
-    client = started(create_app(config, stop=stops, heartbeat_clock=silence))
-    try:
-        silence.advance(61)
-        after_the_watch_has_looked()
-        assert stops.asked == 1
-    finally:
-        client.__exit__(None, None, None)
+    start_app(stop=stops, heartbeat_clock=silence)
+
+    silence.advance(61)
+    after_the_watch_has_looked()
+
+    assert stops.asked == 1
 
 
-def test_in_background_mode_no_silence_stops_the_server(library, config):
+def test_in_background_mode_no_silence_stops_the_server(library, start_app):
     stops, silence = Stops(), FakeTimer()
-    client = started(create_app(config, stop=stops, heartbeat_clock=silence, background=True))
-    try:
-        assert client.get("/api/health").json()["background"] is True
-        assert client.get("/api/settings").json()["background"] is True
-        silence.advance(60 * 60 * 24)
-        after_the_watch_has_looked()
-        assert stops.asked == 0
-        assert client.post("/api/shutdown", headers=STOP).status_code == 202  # still stops when asked
-        assert stops.asked == 1
-    finally:
-        client.__exit__(None, None, None)
+    client = start_app(stop=stops, heartbeat_clock=silence, background=True)
+
+    assert client.get("/api/health").json()["background"] is True
+    assert client.get("/api/settings").json()["background"] is True
+    silence.advance(60 * 60 * 24)
+    after_the_watch_has_looked()
+    assert stops.asked == 0
+    assert client.post("/api/shutdown", headers=STOP).status_code == 202  # still stops when asked
+    assert stops.asked == 1
 
 
 def test_switching_to_background_mode_needs_the_launchers_header(library, start_app):
@@ -129,19 +119,16 @@ def test_switching_to_background_mode_needs_the_launchers_header(library, start_
     assert client.get("/api/health").json()["background"] is False
 
 
-def test_a_server_switched_to_background_mode_stops_watching_for_heartbeats(library, config):
+def test_a_server_switched_to_background_mode_stops_watching_for_heartbeats(library, start_app):
     stops, silence = Stops(), FakeTimer()
-    client = started(create_app(config, stop=stops, heartbeat_clock=silence))
-    try:
-        assert client.get("/api/settings").json()["background"] is False
+    client = start_app(stop=stops, heartbeat_clock=silence)
+    assert client.get("/api/settings").json()["background"] is False
 
-        assert client.post("/api/background", headers=STOP).json() == {"background": True}
+    assert client.post("/api/background", headers=STOP).json() == {"background": True}
 
-        assert client.get("/api/health").json()["background"] is True
-        assert client.get("/api/settings").json()["background"] is True
-        silence.advance(61)
-        after_the_watch_has_looked()
-        assert stops.asked == 0
-        assert client.post("/api/background", headers=STOP).status_code == 200  # once more changes nothing
-    finally:
-        client.__exit__(None, None, None)
+    assert client.get("/api/health").json()["background"] is True
+    assert client.get("/api/settings").json()["background"] is True
+    silence.advance(61)
+    after_the_watch_has_looked()
+    assert stops.asked == 0
+    assert client.post("/api/background", headers=STOP).status_code == 200  # once more changes nothing

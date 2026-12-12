@@ -6,6 +6,7 @@ import dataclasses
 import http.server
 import json
 import socket
+import subprocess
 import threading
 import time
 import urllib.request
@@ -18,6 +19,7 @@ from reader.server import build_server
 from tests.conftest import FakeTimer
 
 EDGE = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
+REPO = Path(__file__).resolve().parent.parent
 QUICK = Patience(answer=0.5, busy=1.0, start=10.0, window=1.0, look_every=0.01)
 
 
@@ -430,6 +432,42 @@ def test_a_background_server_outlasts_the_heartbeat_limit_until_the_stop_shortcu
     assert health(port)["background"] is True
     assert run(FakeWindows(), settings, mode=STOP) == 0
     assert not is_listening(port)
+
+
+def test_the_background_shortcut_runs_the_real_server_in_background_mode_until_stopped(settings, port):
+    """The command the launcher runs, run for real: `python -m reader ... --background`."""
+    processes: list[subprocess.Popen] = []
+
+    def start_process(command, log_file):
+        with log_file.open("wb") as log:
+            processes.append(subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, cwd=REPO))
+        return processes[-1]
+
+    windows = FakeWindows()
+    windows.start_backend = start_process
+    try:
+        assert run(windows, settings, mode=BACKGROUND) == 0, (settings.parent / "server.log").read_text()
+
+        assert health(port)["background"] is True
+        assert run(FakeWindows(), settings, mode=STOP) == 0
+        assert processes[0].wait(timeout=10) == 0  # it shut down cleanly
+    finally:
+        for process in processes:
+            process.kill()
+
+
+@pytest.mark.parametrize("mode", [BACKGROUND, STOP])
+def test_the_background_and_stop_shortcuts_wait_for_a_port_that_never_answers_then_say_so(settings, port, mode):
+    with socket.socket() as silent:  # e.g. our own server, stuck
+        silent.bind(("127.0.0.1", port))
+        silent.listen()
+        windows = FakeWindows()
+
+        assert run(windows, settings, mode=mode) == 1
+
+    [message] = windows.errors
+    assert "not answering" in message
+    assert windows.calls == [] and windows.infos == []
 
 
 def health(port: int) -> dict:

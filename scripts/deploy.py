@@ -16,7 +16,8 @@ these settings: "Local Book Reader", and for Background Mode (ADR 0007) "Local B
 separate reader, with its own settings, logs and Edge profile. With --start-at-logon, the
 background shortcut also goes in the Startup folder (or --startup-dir), so the reader
 starts in Background Mode when you log in; --no-start-at-logon takes it out again, and
-deploying with neither leaves it as it is. A reader that's running is
+deploying with neither leaves it as it is. A trial install under another --home never
+touches the real Startup folder: with either flag, it needs its own --startup-dir. A reader that's running is
 asked to stop first, so nothing is in use while it's replaced. The Reader State lives in
 the Library, and is never touched; nor are Edge's profile or the logs, next to app\\.
 """
@@ -67,7 +68,14 @@ def deploy(
 ) -> None:
     """`stop` asks a running reader to stop, given the config's path: stop_running_reader
     unless a test says otherwise. `start_at_logon` puts the background shortcut in
-    `startup_dir` (True), takes it out (False), or leaves it as it is (None)."""
+    `startup_dir` (True), takes it out (False), or leaves it as it is (None). Without a
+    `startup_dir` (a trial install that didn't name one), it must be None."""
+    if start_at_logon is not None and startup_dir is None:
+        flag = "--start-at-logon" if start_at_logon else "--no-start-at-logon"
+        raise SystemExit(
+            f"{flag} would change the real Startup folder, which a trial install under another "
+            "--home leaves alone. Give --startup-dir too."
+        )
     viewer = source / "reader" / "web" / "pdfjs" / "web" / "viewer.html"
     if not viewer.is_file():
         _fetch_pdfjs(source)
@@ -108,8 +116,6 @@ def deploy(
     ]:
         print(f"Adding {shortcut_dir / name}")
         tools.create_shortcut(shortcut_dir / name, pythonw, arguments, app)
-    if start_at_logon is not None and startup_dir is None:
-        raise ValueError("start_at_logon needs a startup_dir")
     if start_at_logon:
         print(f"Starting the reader in the background at logon: adding {startup_dir / BACKGROUND_SHORTCUT}")
         startup_dir.mkdir(parents=True, exist_ok=True)
@@ -193,10 +199,13 @@ def main() -> None:
     if os.name != "nt":
         raise SystemExit("Deploy with Windows Python: the reader runs on Windows.")
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--home", type=Path, default=Path(os.environ["LOCALAPPDATA"]) / "LocalBookReader")
+    default_home = Path(os.environ["LOCALAPPDATA"]) / "LocalBookReader"
     start_menu = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+    parser.add_argument("--home", type=Path, default=default_home)
     parser.add_argument("--shortcut-dir", type=Path, default=start_menu)
-    parser.add_argument("--startup-dir", type=Path, default=start_menu / "Startup")
+    parser.add_argument(
+        "--startup-dir", type=Path, default=None, help="the Startup folder (by default the real one, for the real install)"
+    )
     parser.add_argument(
         "--start-at-logon",
         action=argparse.BooleanOptionalAction,
@@ -205,12 +214,13 @@ def main() -> None:
         "left as it is if neither is given",
     )
     arguments = parser.parse_args()
+    real_install = arguments.home.resolve() == default_home.resolve()
     deploy(
         SOURCE,
         arguments.home,
         arguments.shortcut_dir,
         WindowsTools(),
-        startup_dir=arguments.startup_dir,
+        startup_dir=arguments.startup_dir or (start_menu / "Startup" if real_install else None),
         start_at_logon=arguments.start_at_logon,
     )
 

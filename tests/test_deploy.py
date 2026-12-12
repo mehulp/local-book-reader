@@ -228,6 +228,26 @@ def test_without_start_at_logon_nothing_goes_in_the_startup_folder(home, start_m
     assert not startup.exists()
 
 
+@pytest.mark.parametrize("start_at_logon", [True, False])
+def test_without_a_startup_folder_named_a_trial_install_refuses_the_logon_flags_before_installing(
+    home, start_menu, start_at_logon
+):
+    tools = FakeTools()
+
+    with pytest.raises(SystemExit) as stopped:
+        deploy(home, start_menu, tools, startup_dir=None, start_at_logon=start_at_logon)
+
+    assert "--startup-dir" in str(stopped.value)
+    assert not (home / "app").exists()
+    assert tools.commands == [] and tools.shortcuts == []
+
+
+def test_without_a_startup_folder_named_a_trial_install_deploys_and_leaves_logon_alone(home, start_menu):
+    tools = deploy(home, start_menu, startup_dir=None)
+
+    assert [shortcut[0].parent for shortcut in tools.shortcuts] == [start_menu] * 3
+
+
 def test_with_no_reader_running_the_deploy_goes_ahead(home, start_menu):
     home.mkdir(parents=True)
     (home / "config.toml").write_text(f"port = {free_port()}\n")
