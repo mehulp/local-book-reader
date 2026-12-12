@@ -22,6 +22,7 @@ EDGE_EXE = "msedge.exe"  # so the process behind the window must be Edge's
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 SW_RESTORE = 9
 MB_OK_ICONERROR = 0x10
+MB_OK_ICONINFORMATION = 0x40
 APP_PATHS = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe"
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -112,6 +113,9 @@ class WindowsPlatform:
 
     def show_error(self, message: str) -> None:
         user32.MessageBoxW(None, message, APP_NAME, MB_OK_ICONERROR)
+
+    def show_info(self, message: str) -> None:
+        user32.MessageBoxW(None, message, APP_NAME, MB_OK_ICONINFORMATION)
 
 
 class WindowsFolderPicker:

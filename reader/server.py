@@ -1,5 +1,6 @@
 """The reader's server: the app on uvicorn, bound to localhost only (ADR 0003), and able
-to stop itself, when the launcher asks or the UI has gone quiet."""
+to stop itself, when the launcher asks or the UI has gone quiet; in Background Mode
+(ADR 0007), only when asked."""
 
 import time
 from collections.abc import Callable
@@ -23,6 +24,7 @@ def build_server(
     log_level: str = "info",
     config_path: Path | None = None,
     folder_picker: FolderPicker | None = None,
+    background: bool = False,
 ) -> uvicorn.Server:
     def stop() -> None:
         server.should_exit = True  # uvicorn finishes what it's doing, then shuts down
@@ -34,6 +36,7 @@ def build_server(
         heartbeat_clock=heartbeat_clock,
         config_path=config_path,
         folder_picker=folder_picker,
+        background=background,
     )
     server = uvicorn.Server(
         uvicorn.Config(

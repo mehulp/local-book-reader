@@ -340,6 +340,8 @@ main { flex: 1; min-height: 0; position: relative; }
 .settings-dialog { width: min(40rem, 90vw); }
 .settings-dialog .library-root-pending { color: var(--ink); }
 .library-root-pending[hidden] { display: none; }
+.background-mode { color: var(--ink); }
+.background-mode[hidden] { display: none; }
 .field-label { display: block; font-size: 14px; margin: 0 0 4px; }
 .folder-row { display: flex; gap: 8px; margin: 0 0 12px; }
 .folder-row input { flex: 1; min-width: 0; font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; }

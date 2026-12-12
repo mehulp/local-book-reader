@@ -28,10 +28,11 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 LOCAL_BOOK_READER_CONFIG=/path/to/config.toml .venv/bin/python -m reader   # run the server
 ```
 
-Deploy to Windows (installs or upgrades `%LOCALAPPDATA%\LocalBookReader\app` and the Start-menu shortcut; keeps `config.toml`):
+Deploy to Windows (installs or upgrades `%LOCALAPPDATA%\LocalBookReader\app` and the Start-menu shortcuts: the reader, and Background Mode's start and stop, ADR 0007; keeps `config.toml`):
 
 ```bash
 py.exe "$(wslpath -w scripts/deploy.py)"   # Windows Python, from WSL; add --home/--shortcut-dir to try it elsewhere
+# --start-at-logon / --no-start-at-logon: start Background Mode at logon, or stop doing so (left as is without either)
 ```
 
 Tests go through two seams only: the HTTP API in process (`start_app` fixture) and the real UI in Chromium (`serve` fixture). The exceptions are the launcher and deploy step, which are tested with their Windows layer faked (`tests/test_launcher.py`, `tests/test_deploy.py`) and real servers, and the server's Windows folder picker, which `start_app` and `serve` take as a fake (`folder_picker` in `tests/conftest.py`). Build sample Libraries with `tests/library.py`; don't assert on the database.

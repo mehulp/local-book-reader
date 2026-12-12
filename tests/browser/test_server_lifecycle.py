@@ -1,5 +1,6 @@
-"""The real server's life: it stops when the UI goes quiet or the launcher asks, listens
-on localhost only, and its page keeps it alive and copes with a missing Library drive."""
+"""The real server's life: it stops when the UI goes quiet or the launcher asks (in
+Background Mode, only when asked), listens on localhost only, and its page keeps it alive,
+copes with a missing Library drive, and says when it's in Background Mode."""
 
 import json
 import socket
@@ -134,3 +135,29 @@ def non_loopback_address() -> str | None:
             return None
         address = probe.getsockname()[0]
     return None if address.startswith("127.") else address
+
+
+def test_in_background_mode_a_minute_without_a_heartbeat_leaves_the_server_running(library, serve):
+    silence = FakeTimer()
+    base_url = serve(heartbeat_clock=silence, background=True)
+
+    silence.advance(61)
+    time.sleep(2.5)  # the server would have looked at the silence twice
+
+    assert is_up(base_url)
+
+
+def test_settings_say_when_the_server_runs_in_background_mode(page: Page, library, serve):
+    settings = page.get_by_role("dialog", name="Settings")
+    note = settings.get_by_text("Running in Background Mode")
+    page.goto(serve())
+    page.get_by_role("button", name="Settings", exact=True).click()
+    expect(settings).to_contain_text(f"In use: {library.root}")  # the settings have loaded
+    expect(note).to_be_hidden()
+
+    page.goto(serve(background=True))
+    page.get_by_role("button", name="Settings", exact=True).click()
+
+    expect(note).to_be_visible()
+    expect(note).to_contain_text("Stop Local Book Reader")
+    expect(settings.get_by_role("button", name="Stop", exact=False)).to_have_count(0)  # no stop button (#45)

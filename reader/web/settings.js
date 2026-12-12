@@ -1,6 +1,9 @@
 // Settings: the Library Root, chosen by pasting a folder's path or with Browse… (the
 // system's own folder picker, where there is one). It's saved for the next start: the
 // reader goes on with the Library it started with until it's closed and reopened.
+// Settings also say when the server runs in Background Mode (ADR 0007), which is why it
+// keeps running with no window; there's no stop button here, as one used from another
+// device would leave no way to start it again.
 
 const OURS = { "X-Local-Book-Reader": "page" }; // the server changes settings only for its own page
 const CHECK_PAUSE_MS = 250; // after typing stops
@@ -9,6 +12,7 @@ export function createSettings() {
   const dialog = document.getElementById("settings-dialog");
   const inUse = document.getElementById("library-root-in-use");
   const pending = document.getElementById("library-root-pending");
+  const backgroundMode = document.getElementById("background-mode");
   const box = document.getElementById("library-root-path");
   const browse = document.getElementById("library-root-browse");
   const problem = document.getElementById("library-root-problem");
@@ -45,7 +49,8 @@ export function createSettings() {
     clearMessages();
   });
 
-  function show({ library_root, saved_library_root, can_browse }) {
+  function show({ library_root, saved_library_root, can_browse, background }) {
+    backgroundMode.hidden = !background;
     inUse.textContent = library_root;
     pending.hidden = !saved_library_root;
     pending.textContent = saved_library_root

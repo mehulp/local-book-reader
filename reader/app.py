@@ -59,6 +59,7 @@ def create_app(
     heartbeat_clock: Callable[[], float] = time.monotonic,
     config_path: Path | None = None,
     folder_picker: settings.FolderPicker | None = None,
+    background: bool = False,
 ) -> FastAPI:
     """`clock` is the time of day, for what the Reader State records with a time (Reading
     Positions, Finished marks, moves). `stop` asks the server running
@@ -66,13 +67,24 @@ def create_app(
     can't stop anything and no heartbeat is watched for. `heartbeat_clock` measures the
     silence, in seconds. `config_path` is the settings file `config` was read from, where
     Settings saves a new Library Root; without it, Settings can't save anything.
-    `folder_picker` opens the system's own folder picker, if there is one."""
+    `folder_picker` opens the system's own folder picker, if there is one. `background`
+    starts it in Background Mode (ADR 0007): no heartbeat is watched for, so it runs until
+    it's asked to stop. A server started otherwise can be switched into it, never back."""
+    mode = {"background": background}  # kept across restarts of the app, as the server's mode
+
+    def stop_unless_background() -> None:
+        if not mode["background"]:  # switched while the watch was looking
+            stop()
 
     # Made afresh each time the app starts, so an app can be started again once stopped.
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         library = app.state.library = Library(config, clock)
-        heartbeat = app.state.heartbeat = Heartbeat(on_silence=stop, clock=heartbeat_clock) if stop else None
+        heartbeat = app.state.heartbeat = (
+            Heartbeat(on_silence=stop_unless_background, clock=heartbeat_clock)
+            if stop and not mode["background"]
+            else None
+        )
         # If the drive is there (a slow one may take a while to answer); if not, a later
         # request tries again.
         await asyncio.to_thread(library.check)
@@ -110,7 +122,7 @@ def create_app(
 
     @app.get("/api/health")
     def health() -> dict:
-        return {"app": APP_ID, "name": APP_NAME, "version": __version__}
+        return {"app": APP_ID, "name": APP_NAME, "version": __version__, "background": mode["background"]}
 
     # Checks again each time: opens the Library once it's there (Retry in the UI), or
     # closes it if its drive has gone.
@@ -134,6 +146,17 @@ def create_app(
         stop()  # the server finishes this answer, then shuts down cleanly
         return Response(status_code=202)
 
+    # Background Mode (ADR 0007): the launcher's background shortcut, finding the reader
+    # already open, asks it to keep running once its windows have gone.
+    @app.post("/api/background")
+    def switch_to_background(request: Request) -> dict:
+        only_with_our_header(request, "switch the server to Background Mode")
+        mode["background"] = True
+        if request.app.state.heartbeat:
+            request.app.state.heartbeat.stop()
+            request.app.state.heartbeat = None
+        return {"background": True}
+
     # The Library Root in use, and the one saved for the next start if it's another.
     library_root_setting = settings.LibraryRootSetting(config_path, config.library_root) if config_path else None
 
@@ -144,6 +167,7 @@ def create_app(
             "library_root": str(config.library_root),
             "saved_library_root": str(saved) if saved != config.library_root else None,
             "can_browse": folder_picker is not None,
+            "background": mode["background"],
         }
 
     @app.get("/api/settings/library-root/check")
