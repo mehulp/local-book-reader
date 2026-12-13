@@ -10,6 +10,7 @@ import { categoriesText, coverImage, deleteButton, finishedBadge, finishedToggle
 import { fetchReadingStatus, setFinished } from "./reading-status.js";
 import { createBookmarks } from "./bookmarks.js";
 import { createDictionary } from "./dictionary.js";
+import { watchSelectedWord } from "./selected-word.js";
 
 const shelfSection = document.getElementById("shelf");
 const shelfStatus = document.getElementById("shelf-status");
@@ -59,6 +60,18 @@ const readerTabs = createReaderTabs({
     bookmarks.show(book);
     dictionary.show(book);
   },
+  // A word chosen in the viewer is looked up beside it, in our page (#51).
+  onViewerLoaded: (viewerWindow, iframe) =>
+    watchSelectedWord(viewerWindow, {
+      touch: matchMedia("(pointer: coarse)").matches,
+      onWord: (word, rect) => {
+        const frame = iframe.getBoundingClientRect();
+        const left = frame.left + iframe.clientLeft + rect.left;
+        const top = frame.top + iframe.clientTop + rect.top;
+        dictionary.lookUpWord(word, { left, top, right: left + rect.width, bottom: top + rect.height });
+      },
+      onPageChanged: () => dictionary.close(),
+    }),
 });
 const bookmarks = createBookmarks({
   toggle: document.getElementById("bookmarks-toggle"),

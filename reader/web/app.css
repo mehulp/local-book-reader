@@ -484,6 +484,7 @@ main { flex: 1; min-height: 0; position: relative; }
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.15);
 }
 .dictionary:popover-open { display: flex; flex-direction: column; gap: 8px; }
+.dictionary:focus { outline: none; } /* focused only to take Esc, beside a word */
 .dictionary-form input {
   width: 100%;
   font: inherit;

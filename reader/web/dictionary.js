@@ -4,17 +4,24 @@
 // every Reader Tab, an Unreadable Book's too, and works while the Library is away: a
 // lookup asks the Dictionary only.
 //
+// A word double-clicked or selected in the viewer (#51) opens it beside the word instead:
+// below it, or above it if there's more room there, and never over it. Focus goes to the
+// popover, not its search box, so a touch keyboard stays shut.
+//
 // The browser's own popover closes it on Esc or a click outside; a click in the viewer is
 // in another document, so the window losing focus to it closes it too, as a tab switch does.
 
-const GAP = 4; // px between the button and the popover
+const GAP = 4; // px between the popover and what it's opened from
 const MARGIN = 8; // px the popover keeps from the window's edges
+const ROOMY = 200; // px below a word that's room enough, before trying above it
 
 export function createDictionary({ toggle, popover }) {
   const form = popover.querySelector("#dictionary-form");
   const input = popover.querySelector("#dictionary-word");
   const result = popover.querySelector("#dictionary-result");
   let lookups = 0; // lookups so far; only the latest is shown
+  let besideWord = false; // whether it's open beside a word, rather than under its button
+  let toOpenBesideWord = false; // asked for by lookUpWord, for the opening on its way
 
   // Emptied and placed before it shows, so nothing typed as it opens is wiped.
   popover.addEventListener("beforetoggle", (event) => {
@@ -22,16 +29,23 @@ export function createDictionary({ toggle, popover }) {
     lookups += 1; // one still on its way is for an earlier opening
     input.value = "";
     result.replaceChildren();
-    place();
+    for (const side of ["top", "right", "bottom", "left", "maxHeight"]) popover.style[side] = "";
+    besideWord = toOpenBesideWord;
+    toOpenBesideWord = false;
+    if (!besideWord) placeUnderButton();
   });
   popover.addEventListener("toggle", (event) => {
-    if (event.newState === "open") input.focus();
+    if (event.newState === "open" && !besideWord) input.focus();
   });
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     lookUp(input.value);
   });
-  window.addEventListener("resize", () => isOpen() && place());
+  window.addEventListener("resize", () => {
+    if (!isOpen()) return;
+    if (besideWord) close(); // the word has moved
+    else placeUnderButton();
+  });
   window.addEventListener("blur", () => {
     if (document.activeElement instanceof HTMLIFrameElement) close(); // into the viewer
   });
@@ -50,12 +64,40 @@ export function createDictionary({ toggle, popover }) {
     return popover.matches(":popover-open");
   }
 
+  // `word` as chosen in the viewer, at `rect` in our page's coordinates.
+  function lookUpWord(word, rect) {
+    close();
+    toOpenBesideWord = true;
+    popover.showPopover();
+    popover.focus(); // out of the viewer at once (the answer isn't shown yet), so Esc closes it
+    placeBeside(rect);
+    input.value = word;
+    lookUp(word);
+  }
+
   // Under the button, its right edge with the button's (which sits at the bar's right end),
   // and kept off the window's edge.
-  function place() {
+  function placeUnderButton() {
     const button = toggle.getBoundingClientRect();
     popover.style.right = `${Math.max(MARGIN, window.innerWidth - button.right)}px`;
     popover.style.top = `${button.bottom + GAP}px`;
+  }
+
+  // Below the word, or above it if there's more room there; it grows away from the word,
+  // never past the window's edge, so however long the answer it can't cover the word.
+  function placeBeside(rect) {
+    const width = popover.offsetWidth;
+    const left = Math.min(rect.left, window.innerWidth - width - MARGIN);
+    popover.style.left = `${Math.max(MARGIN, left)}px`;
+    const below = window.innerHeight - rect.bottom - GAP - MARGIN;
+    const above = rect.top - GAP - MARGIN;
+    if (below >= ROOMY || below >= above) {
+      popover.style.top = `${rect.bottom + GAP}px`;
+      popover.style.maxHeight = `min(70vh, 560px, ${below}px)`;
+    } else {
+      popover.style.bottom = `${window.innerHeight - rect.top + GAP}px`;
+      popover.style.maxHeight = `min(70vh, 560px, ${above}px)`;
+    }
   }
 
   async function lookUp(word) {
@@ -121,7 +163,7 @@ export function createDictionary({ toggle, popover }) {
     return textElement("p", "dictionary-message", text);
   }
 
-  return { show, close };
+  return { show, close, lookUpWord };
 }
 
 function textElement(tag, className, text) {

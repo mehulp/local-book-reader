@@ -25,6 +25,7 @@ export function createReaderTabs({
   unreadablePanel,
   onShelfShown = () => {},
   onActiveChanged = () => {},
+  onViewerLoaded = () => {}, // (viewerWindow, iframe), as each tab's viewer starts
 }) {
   const tabs = []; // in strip order: { book, item, button, iframe, keeper }
   let active = null; // the active tab; null when the Shelf is showing
@@ -37,6 +38,7 @@ export function createReaderTabs({
     tab.keeper?.stop(); // the viewer reloaded in its iframe: flush what the old one had
     tab.keeper = keepReadingPosition(viewerWindow, tab.book.position_url);
     tab.keeperMade.resolve();
+    onViewerLoaded(viewerWindow, tab.iframe);
   });
   shelfTab.addEventListener("click", () => {
     // Already on the Shelf: nothing changes, so nothing to save. This also keeps a click
