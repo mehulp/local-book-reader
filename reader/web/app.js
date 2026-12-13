@@ -61,17 +61,15 @@ const readerTabs = createReaderTabs({
     dictionary.show(book);
   },
   // A word chosen in the viewer is looked up beside it, in our page (#51).
-  onViewerLoaded: (viewerWindow, iframe) =>
-    watchSelectedWord(viewerWindow, {
-      touch: matchMedia("(pointer: coarse)").matches,
-      onWord: (word, rect) => {
-        const frame = iframe.getBoundingClientRect();
-        const left = frame.left + iframe.clientLeft + rect.left;
-        const top = frame.top + iframe.clientTop + rect.top;
-        dictionary.lookUpWord(word, { left, top, right: left + rect.width, bottom: top + rect.height });
-      },
-      onPageChanged: () => dictionary.close(),
-    }),
+  onViewerLoaded: (viewerWindow, iframe) => {
+    const touch = matchMedia("(pointer: coarse)").matches;
+    return watchSelectedWord(viewerWindow, iframe, {
+      touch,
+      onWord: (word, where) => dictionary.lookUpWord(word, where, { touch }),
+      onBackInViewer: () => dictionary.close(),
+      onWordLeft: () => dictionary.closeBesideWord(),
+    });
+  },
 });
 const bookmarks = createBookmarks({
   toggle: document.getElementById("bookmarks-toggle"),

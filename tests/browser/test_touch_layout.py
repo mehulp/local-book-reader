@@ -4,12 +4,11 @@ and a Bookmarks panel that slides over the viewer in portrait. Played by Chromiu
 iPad's screen, touch and no hover; Safari itself is checked by hand (#53). On the PC,
 nothing changes."""
 
-from collections.abc import Callable, Iterator
-
 import pytest
-from playwright.sync_api import Browser, Locator, Page, Playwright, expect
+from playwright.sync_api import Locator, Page, expect
 
 from tests.browser.reader_ui import (
+    PORTRAIT,
     book_titled,
     bookmark,
     bookmark_rows,
@@ -24,7 +23,6 @@ from tests.browser.reader_ui import (
 from tests.browser.test_duplicates import build as build_duplicates
 from tests.browser.test_duplicates import open_duplicates
 
-PORTRAIT = {"width": 820, "height": 1180}  # an iPad Air's screen, in CSS pixels
 LANDSCAPE = {"width": 1180, "height": 820}
 NARROWEST = {"width": 768, "height": 1024}  # an iPad mini in portrait
 WIDEST = {"width": 1366, "height": 1024}  # a 12.9" iPad Pro in landscape
@@ -37,22 +35,6 @@ BOOK_FILES_WITH_LONG_TITLES = [
     "Poetry/Collected Poems.pdf",
     "Uncategorised Book With A Name That Goes On And On Without Any Author At All.pdf",
 ]
-
-
-@pytest.fixture
-def ipad(browser: Browser, playwright: Playwright) -> Iterator[Callable[..., Page]]:
-    """A page as on an iPad: its screen size, touch, and no hover."""
-    device = {key: value for key, value in playwright.devices["iPad (gen 7)"].items() if key != "default_browser_type"}
-    contexts = []
-
-    def open_page(viewport: dict = PORTRAIT) -> Page:
-        context = browser.new_context(**{**device, "viewport": viewport, "screen": viewport})
-        contexts.append(context)
-        return context.new_page()
-
-    yield open_page
-    for context in contexts:
-        context.close()
 
 
 def shelf_item(page: Page, title: str) -> Locator:
