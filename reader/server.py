@@ -11,6 +11,7 @@ import uvicorn
 
 from reader.app import create_app, utc_now
 from reader.config import Config
+from reader.dictionary import DICTIONARY
 from reader.settings import FolderPicker
 
 HOST = "127.0.0.1"  # never reachable from another machine
@@ -25,6 +26,7 @@ def build_server(
     config_path: Path | None = None,
     folder_picker: FolderPicker | None = None,
     background: bool = False,
+    dictionary_path: Path = DICTIONARY,
 ) -> uvicorn.Server:
     def stop() -> None:
         server.should_exit = True  # uvicorn finishes what it's doing, then shuts down
@@ -37,6 +39,7 @@ def build_server(
         config_path=config_path,
         folder_picker=folder_picker,
         background=background,
+        dictionary_path=dictionary_path,
     )
     server = uvicorn.Server(
         uvicorn.Config(

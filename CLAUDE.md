@@ -23,6 +23,7 @@ Develop and test in WSL against generated sample libraries; never against the re
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 .venv/bin/python scripts/fetch_pdfjs.py      # pinned PDF.js viewer, checksum-verified; gitignored
+.venv/bin/python scripts/fetch_wordnet.py    # the Dictionary, built from pinned Open English WordNet; gitignored (tests don't need it)
 .venv/bin/playwright install chromium        # once, for the browser tests
 .venv/bin/pytest                             # API tests (tests/) + browser tests (tests/browser/)
 LOCAL_BOOK_READER_CONFIG=/path/to/config.toml .venv/bin/python -m reader   # run the server

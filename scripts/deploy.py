@@ -10,6 +10,8 @@ It installs into %LOCALAPPDATA%\\LocalBookReader (or --home):
                  a later deploy fetches only what a new version needs that isn't there,
                  so it works offline when nothing new is needed.
 - config.toml    made with the defaults if there isn't one; never overwritten
+The PDF.js viewer and the Dictionary (built from the pinned Open English WordNet release,
+ADR 0008) are fetched into the repository the first time, then copied in with the code.
 and puts three shortcuts in the Start menu (or --shortcut-dir), which run the reader with
 these settings: "Local Book Reader", and for Background Mode (ADR 0007) "Local Book Reader
 (background)" and "Stop Local Book Reader". A trial install under another --home is a
@@ -65,9 +67,12 @@ def deploy(
     stop: Callable[[Path], None] | None = None,
     startup_dir: Path | None = None,
     start_at_logon: bool | None = None,
+    build_dictionary: Callable[[Path], None] | None = None,
 ) -> None:
     """`stop` asks a running reader to stop, given the config's path: stop_running_reader
-    unless a test says otherwise. `start_at_logon` puts the background shortcut in
+    unless a test says otherwise. `build_dictionary` builds the Dictionary at the path it's
+    given, from the pinned WordNet release (ADR 0008): build_wordnet unless a test says
+    otherwise, which mustn't download it. `start_at_logon` puts the background shortcut in
     `startup_dir` (True), takes it out (False), or leaves it as it is (None). Without a
     `startup_dir` (a trial install that didn't name one), it must be None."""
     if start_at_logon is not None and startup_dir is None:
@@ -79,6 +84,9 @@ def deploy(
     viewer = source / "reader" / "web" / "pdfjs" / "web" / "viewer.html"
     if not viewer.is_file():
         _fetch_pdfjs(source)
+    dictionary = source / "reader" / "dictionary.sqlite"
+    if not dictionary.is_file():
+        (build_dictionary or build_wordnet)(dictionary)
 
     home.mkdir(parents=True, exist_ok=True)
     (stop or stop_running_reader)(home / "config.toml")
@@ -174,6 +182,14 @@ def _fetch_pdfjs(source: Path) -> None:
     spec.loader.exec_module(fetch)
     if fetch.main() != 0:
         raise SystemExit("Couldn't fetch PDF.js")
+
+
+def build_wordnet(dictionary: Path) -> None:
+    spec = importlib.util.spec_from_file_location("fetch_wordnet", SOURCE / "scripts" / "fetch_wordnet.py")
+    fetch = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fetch)
+    if fetch.main(dictionary) != 0:
+        raise SystemExit("Couldn't build the Dictionary")
 
 
 class WindowsTools:

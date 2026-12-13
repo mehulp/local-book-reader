@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from reader import scanner
 from reader.app import create_app
 from reader.config import DEFAULT_PORT, AllowedHost, Config
+from tests.dictionary import SampleDictionary
 from tests.library import SampleLibrary
 
 
@@ -29,6 +30,20 @@ def other_library(tmp_path: Path) -> SampleLibrary:
     library = SampleLibrary(tmp_path / "F drive" / "Pdf books")
     library.pdf("Fiction/Kim.pdf")
     return library
+
+
+@pytest.fixture
+def dictionary(tmp_path: Path) -> SampleDictionary:
+    """A sample Dictionary, written once a word is described. Give `dictionary.path` to
+    start_app or serve."""
+    return SampleDictionary(tmp_path / "Dictionary" / "dictionary.sqlite")
+
+
+@pytest.fixture
+def no_dictionary(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Where no Dictionary is: what the app is given unless a test gives it one, so no test
+    finds the developer's own built from WordNet."""
+    return tmp_path_factory.mktemp("no Dictionary") / "dictionary.sqlite"
 
 
 @pytest.fixture
@@ -98,7 +113,7 @@ class FakeTimer:
 
 
 @pytest.fixture
-def start_app(config: Config, config_file: Path) -> Iterator[Callable[..., TestClient]]:
+def start_app(config: Config, config_file: Path, no_dictionary: Path) -> Iterator[Callable[..., TestClient]]:
     """Start the app in process against the sample Library, as if from `config_file`.
     Build the Library first: a scan starts when the app starts, and by default this waits
     for it to finish."""
@@ -112,14 +127,17 @@ def start_app(config: Config, config_file: Path) -> Iterator[Callable[..., TestC
         heartbeat_clock: "FakeTimer | None" = None,
         background: bool = False,
         allowed_hosts: tuple[str, ...] = (),
+        dictionary: Path | None = None,
     ) -> TestClient:
         """`stop` stands in for the server's way of stopping itself; given it, the app
         watches for heartbeats (on `heartbeat_clock`), unless it's in `background` mode.
-        `allowed_hosts` are the extra names it answers to, as in `config.toml`."""
+        `allowed_hosts` are the extra names it answers to, as in `config.toml`.
+        `dictionary` is the Dictionary file; without it, there's none."""
         options = {name: value for name, value in [("clock", clock), ("heartbeat_clock", heartbeat_clock)] if value}
         app = create_app(
             dataclasses.replace(config, allowed_hosts=tuple(map(AllowedHost.parse, allowed_hosts))),
-            config_path=config_file, folder_picker=folder_picker, stop=stop, background=background, **options
+            config_path=config_file, folder_picker=folder_picker, stop=stop, background=background,
+            dictionary_path=dictionary or no_dictionary, **options
         )
         client = TestClient(app, base_url=LOCAL)
         client.__enter__()

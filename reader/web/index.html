@@ -13,9 +13,19 @@
     </div>
     <button type="button" id="bookmarks-toggle" class="bar-button bookmarks-toggle" aria-controls="bookmarks-panel"
             aria-expanded="false" hidden>Bookmarks</button>
+    <button type="button" id="dictionary-toggle" class="bar-button dictionary-toggle" popovertarget="dictionary"
+            hidden>Dictionary</button>
     <button type="button" id="finished-book" class="bar-button finished-book" hidden>Mark as Finished</button>
     <button type="button" id="delete-book" class="bar-button delete-book" hidden>Delete Book</button>
   </header>
+  <section id="dictionary" class="dictionary" popover role="dialog" aria-label="Dictionary">
+    <form id="dictionary-form" class="dictionary-form" role="search">
+      <input id="dictionary-word" type="search" aria-label="Look up a word" placeholder="Look up a word"
+             maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+    </form>
+    <div id="dictionary-result" class="dictionary-result" tabindex="-1" aria-live="polite"></div>
+    <p class="dictionary-credit">Definitions from Open English WordNet (CC BY 4.0).</p>
+  </section>
   <main>
     <section id="shelf" aria-label="Shelf">
       <div class="shelf-bar">

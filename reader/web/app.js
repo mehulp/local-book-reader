@@ -9,6 +9,7 @@ import { createSettings } from "./settings.js";
 import { categoriesText, coverImage, deleteButton, finishedBadge, finishedToggle, pagesText } from "./book-parts.js";
 import { fetchReadingStatus, setFinished } from "./reading-status.js";
 import { createBookmarks } from "./bookmarks.js";
+import { createDictionary } from "./dictionary.js";
 
 const shelfSection = document.getElementById("shelf");
 const shelfStatus = document.getElementById("shelf-status");
@@ -56,6 +57,7 @@ const readerTabs = createReaderTabs({
     finishedBookButton.hidden = book === null;
     showFinishedButton();
     bookmarks.show(book);
+    dictionary.show(book);
   },
 });
 const bookmarks = createBookmarks({
@@ -65,6 +67,10 @@ const bookmarks = createBookmarks({
   discardDialog: document.getElementById("bookmark-discard-dialog"),
   currentPage: () => readerTabs.currentPage(),
   goToPage: (number) => readerTabs.goToPage(number),
+});
+const dictionary = createDictionary({
+  toggle: document.getElementById("dictionary-toggle"),
+  popover: document.getElementById("dictionary"),
 });
 let activeBook = null; // the active Reader Tab's Book; null on the Shelf
 
