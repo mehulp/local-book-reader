@@ -4,7 +4,7 @@ import re
 
 from playwright.sync_api import Page, expect
 
-from tests.browser.reader_ui import continue_card, continue_reading, reader_tab, save_reading_position
+from tests.browser.reader_ui import book_titled, continue_card, continue_reading, reader_tab, save_reading_position
 
 
 def build(library):
@@ -135,8 +135,7 @@ def test_the_filter_and_search_narrow_the_list_as_they_do_the_cards(page: Page, 
 def test_continue_reading_stays_as_cards_above_the_list(page: Page, library, serve):
     build(library)
     base_url = serve()
-    kim = next(b for b in page.request.get(f"{base_url}/api/books").json()["books"] if b["title"] == "Kim")
-    save_reading_position(page, base_url, kim, 2)
+    save_reading_position(page, base_url, book_titled(page, base_url, "Kim"), 2)
     page.goto(base_url)
 
     switch_to(page, "List")

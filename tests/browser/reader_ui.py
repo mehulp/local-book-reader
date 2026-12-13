@@ -51,6 +51,17 @@ def continue_card(page: Page, title: str) -> Locator:
     return continue_reading(page).get_by_role("button", name=re.compile(f"^{re.escape(title)}"))
 
 
+def continue_item(page: Page, title: str) -> Locator:
+    """A Book's Continue Reading card with its action beside it."""
+    title_first = page.get_by_role("button", name=re.compile(f"^{re.escape(title)}"))  # relative, as filter needs
+    return continue_reading(page).locator(".continue-item").filter(has=title_first)
+
+
+def book_titled(page: Page, base_url: str, title: str) -> dict:
+    """The Book with this Title, as the Shelf's API lists it."""
+    return next(book for book in page.request.get(f"{base_url}/api/books").json()["books"] if book["title"] == title)
+
+
 def save_reading_position(page: Page, base_url: str, book: dict, page_number: int, scroll_ratio: float = 0.0) -> None:
     """Save a Reading Position for the Book (as the Shelf's API lists it), as a page
     would, before the test opens the reader."""
@@ -63,6 +74,15 @@ def save_reading_position(page: Page, base_url: str, book: dict, page_number: in
         "sequence": 1,
     }
     assert page.request.put(f"{base_url}{book['position_url']}", data=position).ok
+
+
+def bookmark(page: Page, base_url: str, title: str, number: int, label: str, note: str | None = None) -> None:
+    """Bookmark a page of the Book through the API, before the test opens the reader."""
+    book = book_titled(page, base_url, title)
+    body = {"format": "pdf", "locator": {"type": "page", "value": number}, "label": label}
+    if note is not None:
+        body["note"] = note
+    assert page.request.post(f"{base_url}/api/books/{book['book_id']}/bookmarks", data=body).ok
 
 
 def bookmarks_panel(page: Page) -> Locator:
