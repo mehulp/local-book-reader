@@ -5,6 +5,7 @@ import re
 from playwright.sync_api import Page, expect
 
 from tests.browser.reader_ui import (
+    active_viewer,
     bookmark,
     bookmark_rows,
     bookmarks_panel,
@@ -30,6 +31,7 @@ def viewer_page_number(page: Page) -> int:
 
 def wait_until_shown_from_the_top(page: Page, number: int) -> None:
     """The page's content starts at the viewer's top edge: its border is just above."""
+    expect(active_viewer(page).locator(f'.page[data-page-number="{number}"]')).to_be_attached()  # laid out
     border = viewer_eval(page, "([n]) => PDFViewerApplication.pdfViewer.getPageView(n - 1).div.clientTop", number)
     wait_until_page_top_is(page, number, -border)
 
