@@ -6,8 +6,11 @@
 // What is typed into the form isn't lost by a slip: an edit stays open while the list
 // reloads or the panel is closed, waits for the reader's return to its Book's tab, and
 // is discarded for another one only when the reader says so.
+//
+// With a passage selected in the viewer (#52), "Bookmark this page" bookmarks the page it
+// starts on instead, and its Note opens with the passage quoted, ready for a thought.
 
-export function createBookmarks({ toggle, panel, deleteDialog, discardDialog, currentPage, goToPage }) {
+export function createBookmarks({ toggle, panel, deleteDialog, discardDialog, currentPage, selectedPassage, goToPage }) {
   const addButton = panel.querySelector("#bookmark-page");
   const form = panel.querySelector("#bookmark-form");
   const labelInput = panel.querySelector("#bookmark-label");
@@ -92,16 +95,24 @@ export function createBookmarks({ toggle, panel, deleteDialog, discardDialog, cu
   async function startBookmark() {
     problem.textContent = "";
     const asked = shown;
-    const page = await currentPage();
+    const passage = selectedPassage();
+    const page = passage ? passage.page : await currentPage();
     if (asked !== shown) return; // another tab came up meanwhile: this page isn't its Book's
     if (page === null) {
       problem.textContent = "The page isn't known yet: try again once the Book has opened.";
       return;
     }
     if (target) return; // a form opened meanwhile
-    openForm({ page }, `Page ${page}`, "");
-    labelInput.select();
-    labelInput.focus();
+    const quote = passage ? quoted(passage.text, noteInput.maxLength) : "";
+    openForm({ page }, `Page ${page}`, quote);
+    if (quote) {
+      noteInput.focus();
+      noteInput.setSelectionRange(quote.length, quote.length);
+      noteInput.scrollTop = noteInput.scrollHeight;
+    } else {
+      labelInput.select();
+      labelInput.focus();
+    }
   }
 
   // Edit in place: the form takes the row's place until it is saved or cancelled.
@@ -276,6 +287,22 @@ async function send(method, url, body) {
   } catch (error) {
     return error.message;
   }
+}
+
+// A passage as a new Note opens with it: “in quotes”, its line breaks and runs of spaces
+// each one space, then a blank line. One longer than `limit`, a Note's longest, is cut at a
+// space, and ends with …”. Hyphens at line ends stay: there's no telling a split word from a
+// hyphenated one.
+function quoted(text, limit) {
+  const passage = text.replace(/\s+/g, " ").trim();
+  if (!passage) return "";
+  const whole = `“${passage}”\n\n`;
+  if (whole.length <= limit) return whole;
+  const room = limit - "“…”\n\n".length;
+  const space = passage.lastIndexOf(" ", room);
+  let cut = passage.slice(0, space > 0 ? space : room);
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1); // not half a character
+  return `“${cut}…”\n\n`;
 }
 
 // The first line of a Note with anything on it, as the row shows it.

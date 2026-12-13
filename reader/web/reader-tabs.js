@@ -7,6 +7,7 @@
 
 import { deferred } from "./deferred.js";
 import { keepReadingPosition, savesSettled } from "./reading-position.js";
+import { keepSelectedPassage } from "./selected-passage.js";
 import { configureEmbeddedViewers } from "./viewer-hook.js";
 import { stamped } from "./writer.js";
 
@@ -29,7 +30,7 @@ export function createReaderTabs({
   onActiveChanged = () => {},
   onViewerLoaded = () => null,
 }) {
-  const tabs = []; // in strip order: { book, item, button, iframe, keeper, watcher }
+  const tabs = []; // in strip order: { book, item, button, iframe, keeper, passageKeeper, watcher }
   let active = null; // the active tab; null when the Shelf is showing
   let recent = []; // tabs, most recently active first
   let away = []; // open Books that are Missing: no tab shown, but kept in the saved set
@@ -40,6 +41,8 @@ export function createReaderTabs({
     tab.keeper?.stop(); // the viewer reloaded in its iframe: flush what the old one had
     tab.keeper = keepReadingPosition(viewerWindow, tab.book.position_url);
     tab.keeperMade.resolve();
+    tab.passageKeeper?.stop();
+    tab.passageKeeper = keepSelectedPassage(viewerWindow);
     tab.watcher?.stop(); // it was watching the old viewer
     tab.watcher = onViewerLoaded(viewerWindow, tab.iframe);
   });
@@ -96,6 +99,11 @@ export function createReaderTabs({
     return keeper ? keeper.currentPage() : null;
   }
 
+  // The passage last selected in the active tab's viewer, as { text, page }; null for none.
+  function selectedPassage() {
+    return active?.passageKeeper?.passage() ?? null;
+  }
+
   // Jump the active tab's viewer to a page (a Bookmark), once it has restored its place.
   async function goToPage(number) {
     const keeper = await keeperOf(active);
@@ -134,7 +142,7 @@ export function createReaderTabs({
     item.append(button, close);
     tabList.append(item);
 
-    const tab = { book, item, button, iframe: null, keeper: null, watcher: null };
+    const tab = { book, item, button, iframe: null, keeper: null, passageKeeper: null, watcher: null };
     button.addEventListener("click", () => activate(tab));
     close.addEventListener("click", () => closeTab(tab));
     tabs.push(tab);
@@ -142,6 +150,7 @@ export function createReaderTabs({
   }
 
   function activate(tab, { save: saveTabs = true } = {}) {
+    if (tab !== active) for (const other of tabs) other.passageKeeper?.forget(); // a switch ends a quote
     active = tab;
     if (tab) recent = [tab, ...recent.filter((other) => other !== tab)];
     if (tab && !tab.book.unreadable && !tab.iframe) loadViewer(tab);
@@ -186,6 +195,8 @@ export function createReaderTabs({
   function discard(tab) {
     tab.keeper?.stop(); // flushes its Reading Position
     tab.keeper = null;
+    tab.passageKeeper?.stop();
+    tab.passageKeeper = null;
     tab.watcher?.stop();
     tab.watcher = null;
     tab.iframe?.remove();
@@ -207,7 +218,7 @@ export function createReaderTabs({
       .catch(() => {}); // the next change saves the whole set again
   }
 
-  return { open, restore, close, showShelf, flushAll, saveAll, currentPage, goToPage };
+  return { open, restore, close, showShelf, flushAll, saveAll, currentPage, selectedPassage, goToPage };
 }
 
 // The saved tab set, or null if it couldn't be read: then no tabs are restored, and the

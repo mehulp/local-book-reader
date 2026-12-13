@@ -3,6 +3,8 @@
 // viewer's own document and adds nothing to it (ADR 0004). A selection of more than one
 // word is someone choosing a passage to quote, and is left alone.
 
+import { inTextLayer, textLayerRange } from "./text-layer.js";
+
 const SETTLED_MS = 400; // a touch selection unchanged this long is the one meant
 const LONGEST_WORD = 64; // characters, as the Dictionary allows
 const ONE_WORD = /^\p{L}+(?:['’-]\p{L}+)*$/u; // letters, with ' or - inside: o'clock, well-known
@@ -30,7 +32,7 @@ export function watchSelectedWord(viewerWindow, iframe, { touch, onWord, onBackI
       until,
     );
   } else {
-    doc.addEventListener("dblclick", (event) => inTextLayer(event.target) && choose(selectedRange()), until);
+    doc.addEventListener("dblclick", (event) => inTextLayer(event.target) && choose(textLayerRange(doc)), until);
   }
   doc.addEventListener("pointerdown", () => onBackInViewer(), until);
   doc.addEventListener("keydown", (event) => event.key === "Escape" && onBackInViewer(), until);
@@ -40,7 +42,7 @@ export function watchSelectedWord(viewerWindow, iframe, { touch, onWord, onBackI
   });
 
   function selectionSettled() {
-    const range = selectedRange();
+    const range = textLayerRange(doc);
     if (range && !choose(range)) onWordLeft();
   }
 
@@ -51,13 +53,6 @@ export function watchSelectedWord(viewerWindow, iframe, { touch, onWord, onBackI
     const word = singleWord(range.toString());
     if (word) onWord(word, () => inOurPage(wordBox(range)));
     return Boolean(word);
-  }
-
-  function selectedRange() {
-    const selection = doc.getSelection();
-    if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
-    const range = selection.getRangeAt(0);
-    return inTextLayer(range.startContainer) && inTextLayer(range.endContainer) ? range : null;
   }
 
   function inOurPage(box) {
@@ -79,11 +74,6 @@ export function watchSelectedWord(viewerWindow, iframe, { touch, onWord, onBackI
 function singleWord(text) {
   const word = text.replace(SPACES_AND_PUNCTUATION_AROUND, "");
   return word.length <= LONGEST_WORD && ONE_WORD.test(word) ? word : null;
-}
-
-function inTextLayer(node) {
-  const element = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
-  return Boolean(element?.closest(".textLayer"));
 }
 
 // The box around the selection's text in the viewer, leaving out the empty boxes a

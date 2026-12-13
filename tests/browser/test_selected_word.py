@@ -14,26 +14,15 @@ from tests.browser.reader_ui import (
     dictionary_popover,
     open_book,
     open_bookmarks_panel,
+    select_in_viewer,
     show_shelf,
+    viewer_eval,
+    words_at,
 )
-from tests.browser.test_reading_position import viewer_eval
 from tests.dictionary import SampleDictionary, Sense
 
 TEXT = "The lama ran away"  # on each page, before " - page N"
 SETTLED = 1000  # ms: longer than a touch selection takes to settle
-# In the viewer: a Range around the words on page `number`, or null.
-RANGE_OF = """(words, number) => {
-    for (const span of document.querySelectorAll(`.page[data-page-number="${number}"] .textLayer span`)) {
-        const text = span.firstChild;
-        const at = text?.data?.indexOf(words) ?? -1;
-        if (at < 0) continue;
-        const range = document.createRange();
-        range.setStart(text, at);
-        range.setEnd(text, at + words.length);
-        return range;
-    }
-    return null;
-}"""
 
 
 @pytest.fixture
@@ -47,37 +36,6 @@ def sample(dictionary: SampleDictionary) -> SampleDictionary:
 @pytest.fixture
 def kim(library):
     library.pdf("Fiction/Kim.pdf", pages=3, text=TEXT)
-
-
-def words_at(page: Page, words: str, number: int = 1) -> dict:
-    """Where the words are on page `number` of the active viewer, in our page's coordinates."""
-    expect(active_viewer(page).locator(f'.page[data-page-number="{number}"] .textLayer span', has_text=words)).to_be_attached()
-    box = viewer_eval(
-        page,
-        f"""([words, number]) => {{
-            const r = ({RANGE_OF})(words, number).getBoundingClientRect();
-            return {{ x: r.left, y: r.top, width: r.width, height: r.height }};
-        }}""",
-        words,
-        number,
-    )
-    frame = page.locator(ACTIVE_VIEWER).bounding_box()
-    return {**box, "x": box["x"] + frame["x"], "y": box["y"] + frame["y"]}
-
-
-def select_in_viewer(page: Page, words: str, number: int = 1) -> None:
-    """Select the words on page `number`'s text layer, as a long press and drag by touch would."""
-    viewer_eval(
-        page,
-        f"""([words, number]) => {{
-            const range = ({RANGE_OF})(words, number);
-            if (!range) throw new Error(`no ${{words}} in page ${{number}}'s text layer`);
-            getSelection().removeAllRanges();
-            getSelection().addRange(range);
-        }}""",
-        words,
-        number,
-    )
 
 
 def double_click(page: Page, word: str, number: int = 1) -> dict:
@@ -158,6 +116,9 @@ def test_resizing_the_window_keeps_it_beside_the_word(page: Page, kim, serve, sa
 
     page.set_viewport_size({**page.viewport_size, "height": int(word["y"] + word["height"] + 60)})
 
+    page.wait_for_function(  # the window tells of its resize a frame later
+        "() => document.getElementById('dictionary').getBoundingClientRect().bottom <= innerHeight"
+    )
     expect(dictionary_popover(page)).to_be_visible()
     box = dictionary_popover(page).bounding_box()
     assert not overlaps(box, word), (box, word)
