@@ -8,6 +8,19 @@ from playwright.sync_api import FrameLocator, Locator, Page, expect
 ACTIVE_VIEWER = "iframe.viewer:not([hidden])"
 LIVE_VIEWERS = "iframe.viewer"
 PORTRAIT = {"width": 820, "height": 1180}  # an iPad Air's screen, in CSS pixels
+# In the viewer: a Range around the words on page `number`, or null.
+RANGE_OF = """(words, number) => {
+    for (const span of document.querySelectorAll(`.page[data-page-number="${number}"] .textLayer span`)) {
+        const text = span.firstChild;
+        const at = text?.data?.indexOf(words) ?? -1;
+        if (at < 0) continue;
+        const range = document.createRange();
+        range.setStart(text, at);
+        range.setEnd(text, at + words.length);
+        return range;
+    }
+    return null;
+}"""
 
 
 def shelf_card(page: Page, title: str) -> Locator:
@@ -101,3 +114,39 @@ def bookmark_rows(page: Page) -> Locator:
 
 def dictionary_popover(page: Page) -> Locator:
     return page.get_by_role("dialog", name="Dictionary")
+
+
+def viewer_eval(page: Page, script: str, *args):
+    """Run `script`, a JS function given `args` as an array, in the active viewer's window."""
+    return active_viewer(page).locator("body").evaluate(f"(_, args) => ({script})(args)", list(args))
+
+
+def words_at(page: Page, words: str, number: int = 1) -> dict:
+    """Where the words are on page `number` of the active viewer, in our page's coordinates."""
+    expect(active_viewer(page).locator(f'.page[data-page-number="{number}"] .textLayer span', has_text=words)).to_be_attached()
+    box = viewer_eval(
+        page,
+        f"""([words, number]) => {{
+            const r = ({RANGE_OF})(words, number).getBoundingClientRect();
+            return {{ x: r.left, y: r.top, width: r.width, height: r.height }};
+        }}""",
+        words,
+        number,
+    )
+    frame = page.locator(ACTIVE_VIEWER).bounding_box()
+    return {**box, "x": box["x"] + frame["x"], "y": box["y"] + frame["y"]}
+
+
+def select_in_viewer(page: Page, words: str, number: int = 1) -> None:
+    """Select the words on page `number`'s text layer, as a long press and drag by touch would."""
+    viewer_eval(
+        page,
+        f"""([words, number]) => {{
+            const range = ({RANGE_OF})(words, number);
+            if (!range) throw new Error(`no ${{words}} in page ${{number}}'s text layer`);
+            getSelection().removeAllRanges();
+            getSelection().addRange(range);
+        }}""",
+        words,
+        number,
+    )

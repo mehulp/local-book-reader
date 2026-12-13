@@ -4,7 +4,7 @@ import json
 
 from playwright.sync_api import Page, expect
 
-from tests.browser.reader_ui import active_viewer, close_book, open_book, show_shelf
+from tests.browser.reader_ui import active_viewer, close_book, open_book, show_shelf, viewer_eval
 
 # Where a page's top edge sits, in pixels from the top of the viewer's scrolling area.
 PAGE_TOP_ON_SCREEN = """([number]) => {
@@ -24,12 +24,6 @@ def record_saves(page: Page) -> list[dict]:
 
     page.on("request", on_request)
     return saves
-
-
-def viewer_eval(page: Page, script: str, *args):
-    return active_viewer(page).locator("body").evaluate(
-        f"(_, args) => ({script})(args)", list(args)
-    )
 
 
 def scroll_to(page: Page, number: int, fraction: float) -> None:

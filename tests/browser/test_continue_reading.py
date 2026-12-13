@@ -10,7 +10,8 @@ from tests.browser.reader_ui import (
     reader_tab,
     show_shelf,
 )
-from tests.browser.test_reading_position import PAGE_TOP_ON_SCREEN, scroll_to, viewer_eval, wait_until_page_top_is
+from tests.browser.reader_ui import viewer_eval
+from tests.browser.test_reading_position import PAGE_TOP_ON_SCREEN, scroll_to, wait_until_page_top_is
 
 
 def test_a_card_says_where_and_resumes_the_book_exactly_there(page: Page, library, serve):

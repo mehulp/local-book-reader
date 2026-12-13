@@ -77,6 +77,7 @@ const bookmarks = createBookmarks({
   deleteDialog: document.getElementById("bookmark-delete-dialog"),
   discardDialog: document.getElementById("bookmark-discard-dialog"),
   currentPage: () => readerTabs.currentPage(),
+  selectedPassage: () => readerTabs.selectedPassage(),
   goToPage: (number) => readerTabs.goToPage(number),
 });
 const dictionary = createDictionary({
