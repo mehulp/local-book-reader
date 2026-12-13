@@ -9,8 +9,8 @@ from tests.browser.reader_ui import (
     open_book,
     reader_tab,
     show_shelf,
+    viewer_eval,
 )
-from tests.browser.reader_ui import viewer_eval
 from tests.browser.test_reading_position import PAGE_TOP_ON_SCREEN, scroll_to, wait_until_page_top_is
 
 

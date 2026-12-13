@@ -1,8 +1,9 @@
 // The passage last selected in a viewer's text layer, for "Bookmark this page" to quote
-// (#52). It's kept when the selection goes because focus left the viewer, as a tap on the
-// button does on the iPad, and forgotten when something in the viewer ends it: a click or a
-// tap on the pages, or a selection of anything else. It listens in the viewer's own
-// document and adds nothing to it (ADR 0004).
+// (#52). It's forgotten when something in the viewer ends the selection: a click or tap
+// there, a key pressed there, or a selection of anything else. It's kept when the selection
+// goes for some other reason, such as focus leaving the viewer for our page, as a tap on the
+// button does on the iPad, and through a pan or a pinch, which leave the selection be. It
+// listens in the viewer's own document and adds nothing to it (ADR 0004).
 
 import { pageNumberOf, textLayerRange } from "./text-layer.js";
 
@@ -13,22 +14,23 @@ export function keepSelectedPassage(viewerWindow) {
   const listening = new AbortController();
   const until = { signal: listening.signal };
   let passage = null;
+  let actedOn = false; // pressed or typed in since it was kept: a collapse now is the viewer's
 
-  doc.addEventListener(
-    "pointerdown",
-    (event) => {
-      if (event.target.closest?.("#viewer")) passage = null; // the pages, not a toolbar or scroll bar
-    },
-    until,
-  );
+  doc.addEventListener("pointerdown", () => (actedOn = true), until);
+  doc.addEventListener("pointercancel", () => (actedOn = false), until); // a pan or a pinch
+  doc.addEventListener("keydown", () => (actedOn = true), until);
   doc.addEventListener(
     "selectionchange",
     () => {
       const selection = doc.getSelection();
-      if (!selection || selection.isCollapsed) return; // maybe only focus leaving the viewer
+      if (!selection || selection.isCollapsed) {
+        if (actedOn && doc.hasFocus()) passage = null;
+        return;
+      }
       const range = textLayerRange(doc);
       const page = range && pageNumberOf(range.startContainer);
       passage = page ? { text: selection.toString(), page } : null;
+      actedOn = false;
     },
     until,
   );

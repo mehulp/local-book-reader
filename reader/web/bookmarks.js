@@ -10,8 +10,6 @@
 // With a passage selected in the viewer (#52), "Bookmark this page" bookmarks the page it
 // starts on instead, and its Note opens with the passage quoted, ready for a thought.
 
-const NOTE_LIMIT = 20000; // characters in a Note, as the server allows
-
 export function createBookmarks({ toggle, panel, deleteDialog, discardDialog, currentPage, selectedPassage, goToPage }) {
   const addButton = panel.querySelector("#bookmark-page");
   const form = panel.querySelector("#bookmark-form");
@@ -105,7 +103,7 @@ export function createBookmarks({ toggle, panel, deleteDialog, discardDialog, cu
       return;
     }
     if (target) return; // a form opened meanwhile
-    const quote = passage ? quoted(passage.text) : "";
+    const quote = passage ? quoted(passage.text, noteInput.maxLength) : "";
     openForm({ page }, `Page ${page}`, quote);
     if (quote) {
       noteInput.focus();
@@ -292,14 +290,15 @@ async function send(method, url, body) {
 }
 
 // A passage as a new Note opens with it: “in quotes”, its line breaks and runs of spaces
-// each one space, then a blank line. One too long for a Note is cut at a space, and ends
-// with …”. Hyphens at line ends stay: there's no telling a split word from a hyphenated one.
-function quoted(text) {
+// each one space, then a blank line. One longer than `limit`, a Note's longest, is cut at a
+// space, and ends with …”. Hyphens at line ends stay: there's no telling a split word from a
+// hyphenated one.
+function quoted(text, limit) {
   const passage = text.replace(/\s+/g, " ").trim();
   if (!passage) return "";
   const whole = `“${passage}”\n\n`;
-  if (whole.length <= NOTE_LIMIT) return whole;
-  const room = NOTE_LIMIT - "“…”\n\n".length;
+  if (whole.length <= limit) return whole;
+  const room = limit - "“…”\n\n".length;
   const space = passage.lastIndexOf(" ", room);
   let cut = passage.slice(0, space > 0 ? space : room);
   if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1); // not half a character
