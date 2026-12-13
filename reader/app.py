@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from reader import __version__, bookmarks, duplicates, moves, positions, reader_tabs, settings
+from reader import __version__, bookmarks, dictionary, duplicates, moves, positions, reader_tabs, settings
 from reader.reading_status import ReadingStatus
 from reader.book_facts import BookFacts, book_facts
 from reader.inspection import UnreadablePdf
@@ -56,6 +56,7 @@ def create_app(
     config_path: Path | None = None,
     folder_picker: settings.FolderPicker | None = None,
     background: bool = False,
+    dictionary_path: Path = dictionary.DICTIONARY,
 ) -> FastAPI:
     """`clock` is the time of day, for what the Reader State records with a time (Reading
     Positions, Finished marks, moves). `stop` asks the server running
@@ -65,7 +66,9 @@ def create_app(
     Settings saves a new Library Root; without it, Settings can't save anything.
     `folder_picker` opens the system's own folder picker, if there is one. `background`
     starts it in Background Mode (ADR 0007): no heartbeat is watched for, so it runs until
-    it's asked to stop. A server started otherwise can be switched into it, never back."""
+    it's asked to stop. A server started otherwise can be switched into it, never back.
+    `dictionary_path` is the Dictionary file (ADR 0008): the one deployed with the app,
+    unless a test gives a sample one."""
     mode = {"background": background}  # kept across restarts of the app, as the server's mode
 
     def stop_unless_background() -> None:
@@ -108,6 +111,16 @@ def create_app(
     def library_unavailable(request: Request, error: LibraryUnavailable) -> JSONResponse:
         return JSONResponse({"detail": UNAVAILABLE[error.reason], "reason": error.reason}, status_code=503)
 
+    @app.exception_handler(dictionary.DictionaryMissing)
+    def dictionary_missing(request: Request, error: dictionary.DictionaryMissing) -> JSONResponse:
+        detail = "The Dictionary isn't installed. Deploy again to add it."
+        return JSONResponse({"detail": detail, "reason": "dictionary_missing"}, status_code=503)
+
+    @app.exception_handler(dictionary.NotAWord)
+    def not_a_word(request: Request, error: dictionary.NotAWord) -> JSONResponse:
+        detail = f"Type a word of up to {dictionary.LONGEST_WORD} characters to look it up."
+        return JSONResponse({"detail": detail}, status_code=422)
+
     @app.exception_handler(moves.MoveRefused)
     def move_refused(request: Request, error: moves.MoveRefused) -> JSONResponse:
         return JSONResponse({"detail": str(error)}, status_code=409)
@@ -117,6 +130,11 @@ def create_app(
 
     def store_of(request: Request) -> ReaderStateStore:
         return library_of(request).store
+
+    # Never touches the Library or the Reader State, so it works while the drive is away.
+    @app.get("/api/dictionary")
+    def dictionary_lookup(word: str = "") -> dict:
+        return dictionary.look_up(dictionary_path, word)
 
     @app.get("/api/health")
     def health() -> dict:

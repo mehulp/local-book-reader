@@ -18,6 +18,7 @@ import pytest
 from reader.config import load_config
 from reader.identity import APP_ID
 from reader.server import build_server
+from tests.dictionary import SampleDictionary, Sense
 from tests.test_launcher import _quiet, free_port, stops_soon, wait_until_listening
 
 REPO = Path(__file__).resolve().parent.parent
@@ -31,6 +32,7 @@ def load_deploy():
 
 
 deploy_script = load_deploy()
+PINNED_EDITION = deploy_script._load_script(REPO, "fetch_wordnet").EDITION
 
 
 class FakeTools:
@@ -66,11 +68,29 @@ def startup(start_menu) -> Path:
     return start_menu / "Startup"
 
 
-def deploy(home, start_menu, tools=None, stop=None, **logon):
-    """Deploys with a stand-in for stopping a running reader, unless `stop` is given."""
+def deploy(home, start_menu, tools=None, stop=None, source=REPO, build_dictionary=None, **logon):
+    """Deploys with a stand-in for stopping a running reader, unless `stop` is given, and
+    one for building the Dictionary, which never downloads WordNet."""
     tools = tools or FakeTools()
-    deploy_script.deploy(REPO, home, start_menu, tools, stop or (lambda config: None), **logon)
+    deploy_script.deploy(
+        source, home, start_menu, tools, stop or (lambda config: None),
+        build_dictionary=build_dictionary or (lambda dictionary: None), **logon
+    )
     return tools
+
+
+@pytest.fixture
+def source(tmp_path) -> Path:
+    """A copy of the repository to deploy from, as it is before the Dictionary is built:
+    the reader package's files linked from the real one, but no Dictionary among them."""
+    copy = tmp_path / "pdf-reader"
+    (copy / "reader").mkdir(parents=True)
+    for child in (REPO / "reader").iterdir():
+        if not child.name.startswith("dictionary.sqlite") and child.name != "__pycache__":
+            (copy / "reader" / child.name).symlink_to(child)
+    (copy / "scripts").symlink_to(REPO / "scripts")
+    (copy / "pyproject.toml").symlink_to(REPO / "pyproject.toml")
+    return copy
 
 
 def deploy_stopping_the_reader(home, start_menu, tools=None):
@@ -104,6 +124,46 @@ def test_a_first_deploy_installs_the_app_its_environment_settings_and_shortcut(h
         (start_menu / "Local Book Reader (background).lnk", pythonw, f"{launcher} --background", app),
         (start_menu / "Stop Local Book Reader.lnk", pythonw, f"{launcher} --stop", app),
     ]
+
+
+def test_a_first_deploy_builds_the_dictionary_and_installs_it_with_the_code(source, home, start_menu):
+    built = []
+
+    def build_dictionary(dictionary: Path) -> None:
+        built.append(dictionary)
+        dictionary.write_bytes(b"a Dictionary")
+
+    deploy(home, start_menu, source=source, build_dictionary=build_dictionary)
+
+    assert built == [source / "reader" / "dictionary.sqlite"]
+    assert (home / "app" / "reader" / "dictionary.sqlite").read_bytes() == b"a Dictionary"
+
+
+def built_from(edition: str, source: Path) -> bytes:
+    """A Dictionary in the source, as built last time from that WordNet edition."""
+    dictionary = SampleDictionary(source / "reader" / "dictionary.sqlite", edition=edition)
+    dictionary.word("wolf", "noun", Sense("a wild dog"))
+    return dictionary.path.read_bytes()
+
+
+def test_a_dictionary_built_from_the_pinned_edition_is_installed_without_building_it_again(source, home, start_menu):
+    built = built_from(PINNED_EDITION, source)
+
+    def build_dictionary(dictionary: Path) -> None:
+        raise AssertionError("built again")
+
+    deploy(home, start_menu, source=source, build_dictionary=build_dictionary)
+
+    assert (home / "app" / "reader" / "dictionary.sqlite").read_bytes() == built
+
+
+def test_a_dictionary_from_another_edition_is_built_again(source, home, start_menu):
+    built_from("2025", source)
+    built = []
+
+    deploy(home, start_menu, source=source, build_dictionary=built.append)
+
+    assert built == [source / "reader" / "dictionary.sqlite"]
 
 
 def test_the_build_tools_installed_are_the_ones_the_reader_is_built_with():

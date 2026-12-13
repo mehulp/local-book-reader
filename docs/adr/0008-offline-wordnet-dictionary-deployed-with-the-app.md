@@ -6,7 +6,7 @@ Phase 4 adds word lookups (definitions, parts of speech and synonyms) while read
 
 ## Decision
 
-- **Source: [Open English WordNet](https://en-word.net/),** a pinned yearly release under CC BY 4.0. It is the maintained successor to Princeton WordNet 3.1, which hasn't changed since 2011. Its synsets give definitions and examples by part of speech, and the other words in a synset are the synonyms.
+- **Source: [Open English WordNet](https://en-word.net/),** a pinned yearly release under CC BY 4.0. It is the maintained successor to Princeton WordNet 3.1, which hasn't changed since 2011. Its synsets give definitions and examples by part of speech, and the other words in a synset are the synonyms. The reader uses the "+" edition, which also has proper names (*Paris*, *Kipling*, *the Peloponnesian War*), in its JSON form: its entries list their senses in order and their irregular forms, which serve as the exception lists.
 - **Built once, never fetched at runtime.** `scripts/fetch_wordnet.py` works like `scripts/fetch_pdfjs.py`:
   - it downloads the pinned release and checks it against a pinned SHA-256;
   - it converts the release into a compact, indexed SQLite file inside the `reader` package;
@@ -29,4 +29,4 @@ Phase 4 adds word lookups (definitions, parts of speech and synonyms) while read
 
 - Deploying gets one more pinned download. Like PDF.js, it happens at deploy time and never while reading.
 - Tests don't download the release. They build a tiny Dictionary from a handful of sample entries with the same builder. A sample Library is built through `tests/library.py`; a sample Dictionary is built the same way.
-- WordNet covers modern English only, and few proper names. A word it doesn't have gets "not found", with no guess.
+- WordNet covers modern English only, and only well-known proper names. A word it doesn't have gets "not found", with no guess.

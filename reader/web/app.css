@@ -23,7 +23,8 @@ body { display: flex; flex-direction: column; }
   background: var(--surface);
 }
 
-.tabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; overflow-x: auto; }
+/* The strip takes the bar's free space, so the buttons after it sit at its right end. */
+.tabs { flex: 1; display: flex; align-items: flex-end; gap: 2px; min-width: 0; overflow-x: auto; }
 
 .tab {
   font: inherit;
@@ -292,7 +293,7 @@ main { flex: 1; min-height: 0; position: relative; }
 .continue-item { position: relative; }
 .finish-continue { position: absolute; top: 4px; right: 4px; }
 
-.bookmarks-toggle, .finished-book, .delete-book {
+.bookmarks-toggle, .dictionary-toggle, .finished-book, .delete-book {
   margin: 0 0 6px 8px;
   font: inherit;
   font-size: 13px;
@@ -303,10 +304,8 @@ main { flex: 1; min-height: 0; position: relative; }
   color: var(--ink);
   cursor: pointer;
 }
-/* The first of them shown is pushed to the right. */
-.bookmarks-toggle, .bookmarks-toggle[hidden] + .finished-book { margin-left: auto; }
-.bookmarks-toggle:hover { color: var(--accent); border-color: var(--accent); }
-.bookmarks-toggle[hidden], .finished-book[hidden], .delete-book[hidden] { display: none; }
+.bookmarks-toggle:hover, .dictionary-toggle:hover { color: var(--accent); border-color: var(--accent); }
+.bookmarks-toggle[hidden], .dictionary-toggle[hidden], .finished-book[hidden], .delete-book[hidden] { display: none; }
 .finished-book:hover { color: var(--accent); border-color: var(--accent); }
 .delete-book:hover { color: #b3261e; border-color: #b3261e; }
 
@@ -468,7 +467,42 @@ main { flex: 1; min-height: 0; position: relative; }
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.bookmarks-toggle[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+.bookmarks-toggle[aria-expanded="true"], body:has(.dictionary:popover-open) .dictionary-toggle { border-color: var(--accent); color: var(--accent); }
+
+/* The Dictionary (#50): a popover under its button in the top bar, placed by dictionary.js. */
+.dictionary {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(360px, calc(100vw - 16px));
+  max-height: min(70vh, 560px);
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+  color: var(--ink);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.15);
+}
+.dictionary:popover-open { display: flex; flex-direction: column; gap: 8px; }
+.dictionary-form input {
+  width: 100%;
+  font: inherit;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.dictionary-result { overflow-y: auto; min-height: 0; flex: 1; outline: none; }
+.dictionary-result:empty { display: none; }
+.dictionary-entry h3 { font-size: 16px; margin: 0 0 4px; }
+.dictionary-entry + .dictionary-entry { margin-top: 12px; }
+.dictionary-pos { color: var(--muted); font-size: 13px; font-weight: normal; font-style: italic; }
+.dictionary-entry ol { margin: 0; padding-left: 20px; font-size: 14px; }
+.dictionary-entry li + li { margin-top: 6px; }
+.dictionary-entry p { margin: 0; }
+.dictionary-example { color: var(--muted); }
+.dictionary-synonyms { display: flex; flex-wrap: wrap; align-items: center; column-gap: 4px; }
+.dictionary-message { margin: 0; color: var(--muted); font-size: 14px; }
+.dictionary-credit { margin: 0; color: var(--muted); font-size: 11px; }
 
 /* By touch (#49: an iPad, through Remote Access). No action waits for a hover that can't
    happen, and everything tapped is at least 44 × 44 CSS px. None of this applies with a
@@ -486,7 +520,7 @@ main { flex: 1; min-height: 0; position: relative; }
 @media (pointer: coarse) {
   .tab, .close-tab, .rescan, .retry, .bar-button, .quiet-delete, .quiet-finish, .link-button,
   .view-switch button, .shelf-filters select, .shelf-filters input, .list-title,
-  .book-table thead button, .bookmark-jump, .bookmark-form input, .folder-row input {
+  .book-table thead button, .bookmark-jump, .bookmark-form input, .folder-row input, .dictionary-form input {
     min-height: 44px;
     min-width: 44px;
   }

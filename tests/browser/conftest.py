@@ -16,7 +16,7 @@ from reader.server import build_server
 
 
 @pytest.fixture
-def serve(config: Config, config_file: Path) -> Iterator[Callable[..., str]]:
+def serve(config: Config, config_file: Path, no_dictionary: Path) -> Iterator[Callable[..., str]]:
     """Run the real server (as `python -m reader` does, on a free port) against the sample
     Library, as if from `config_file`, and return its base URL.
     Build the Library first: a scan starts when the server starts, and by default this
@@ -32,6 +32,7 @@ def serve(config: Config, config_file: Path) -> Iterator[Callable[..., str]]:
         folder_picker=None,
         background: bool = False,
         allowed_hosts: tuple[str, ...] = (),
+        dictionary: Path | None = None,
     ) -> str:
         port = _free_port()
         server_config = dataclasses.replace(
@@ -44,6 +45,7 @@ def serve(config: Config, config_file: Path) -> Iterator[Callable[..., str]]:
             config_path=config_file,
             folder_picker=folder_picker,
             background=background,
+            dictionary_path=dictionary or no_dictionary,
             **{k: v for k, v in clocks.items() if v},
         )
         thread = threading.Thread(target=server.run, daemon=True)

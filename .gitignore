@@ -5,3 +5,6 @@ __pycache__/
 test-results/
 # Fetched by scripts/fetch_pdfjs.py; pinned by version and checksum there.
 reader/web/pdfjs/
+# Built by scripts/fetch_wordnet.py from the pinned Open English WordNet release (ADR 0008).
+reader/dictionary.sqlite
+reader/dictionary.sqlite.building
