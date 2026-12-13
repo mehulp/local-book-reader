@@ -16,6 +16,8 @@ const LIVE_VIEWERS = 2;
 
 // `onShelfShown()` runs when the reader goes to the Shelf, and `onActiveChanged(book)`
 // whenever the active tab changes, with its Book, or null for the Shelf.
+// `onViewerLoaded(viewerWindow, iframe)` runs as each tab's viewer starts, and may give back
+// a watcher of it, whose `stop()` is called when that viewer goes.
 export function createReaderTabs({
   tabList,
   shelfTab,
@@ -25,8 +27,9 @@ export function createReaderTabs({
   unreadablePanel,
   onShelfShown = () => {},
   onActiveChanged = () => {},
+  onViewerLoaded = () => null,
 }) {
-  const tabs = []; // in strip order: { book, item, button, iframe, keeper }
+  const tabs = []; // in strip order: { book, item, button, iframe, keeper, watcher }
   let active = null; // the active tab; null when the Shelf is showing
   let recent = []; // tabs, most recently active first
   let away = []; // open Books that are Missing: no tab shown, but kept in the saved set
@@ -37,6 +40,8 @@ export function createReaderTabs({
     tab.keeper?.stop(); // the viewer reloaded in its iframe: flush what the old one had
     tab.keeper = keepReadingPosition(viewerWindow, tab.book.position_url);
     tab.keeperMade.resolve();
+    tab.watcher?.stop(); // it was watching the old viewer
+    tab.watcher = onViewerLoaded(viewerWindow, tab.iframe);
   });
   shelfTab.addEventListener("click", () => {
     // Already on the Shelf: nothing changes, so nothing to save. This also keeps a click
@@ -129,7 +134,7 @@ export function createReaderTabs({
     item.append(button, close);
     tabList.append(item);
 
-    const tab = { book, item, button, iframe: null, keeper: null };
+    const tab = { book, item, button, iframe: null, keeper: null, watcher: null };
     button.addEventListener("click", () => activate(tab));
     close.addEventListener("click", () => closeTab(tab));
     tabs.push(tab);
@@ -181,6 +186,8 @@ export function createReaderTabs({
   function discard(tab) {
     tab.keeper?.stop(); // flushes its Reading Position
     tab.keeper = null;
+    tab.watcher?.stop();
+    tab.watcher = null;
     tab.iframe?.remove();
     tab.iframe = null;
   }

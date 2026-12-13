@@ -1,5 +1,5 @@
 """How browser tests find their way around the reader: the Shelf, its cards, the Reader
-Tabs, the viewer of the active tab, and its Bookmarks panel."""
+Tabs, the viewer of the active tab, its Bookmarks panel and the Dictionary."""
 
 import re
 
@@ -7,6 +7,7 @@ from playwright.sync_api import FrameLocator, Locator, Page, expect
 
 ACTIVE_VIEWER = "iframe.viewer:not([hidden])"
 LIVE_VIEWERS = "iframe.viewer"
+PORTRAIT = {"width": 820, "height": 1180}  # an iPad Air's screen, in CSS pixels
 
 
 def shelf_card(page: Page, title: str) -> Locator:
@@ -96,3 +97,7 @@ def open_bookmarks_panel(page: Page) -> None:
 
 def bookmark_rows(page: Page) -> Locator:
     return bookmarks_panel(page).get_by_role("listitem")
+
+
+def dictionary_popover(page: Page) -> Locator:
+    return page.get_by_role("dialog", name="Dictionary")

@@ -10,6 +10,7 @@ import { categoriesText, coverImage, deleteButton, finishedBadge, finishedToggle
 import { fetchReadingStatus, setFinished } from "./reading-status.js";
 import { createBookmarks } from "./bookmarks.js";
 import { createDictionary } from "./dictionary.js";
+import { watchSelectedWord } from "./selected-word.js";
 
 const shelfSection = document.getElementById("shelf");
 const shelfStatus = document.getElementById("shelf-status");
@@ -58,6 +59,16 @@ const readerTabs = createReaderTabs({
     showFinishedButton();
     bookmarks.show(book);
     dictionary.show(book);
+  },
+  // A word chosen in the viewer is looked up beside it, in our page (#51).
+  onViewerLoaded: (viewerWindow, iframe) => {
+    const touch = matchMedia("(pointer: coarse)").matches;
+    return watchSelectedWord(viewerWindow, iframe, {
+      touch,
+      onWord: (word, where) => dictionary.lookUpWord(word, where, { touch }),
+      onBackInViewer: () => dictionary.close(),
+      onWordLeft: () => dictionary.closeBesideWord(),
+    });
   },
 });
 const bookmarks = createBookmarks({

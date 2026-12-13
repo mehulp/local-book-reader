@@ -9,10 +9,12 @@ from pathlib import Path
 
 import pytest
 import uvicorn
+from playwright.sync_api import Browser, Page, Playwright
 
 from reader.app import WEB
 from reader.config import AllowedHost, Config
 from reader.server import build_server
+from tests.browser.reader_ui import PORTRAIT
 
 
 @pytest.fixture
@@ -82,3 +84,19 @@ def _free_port() -> int:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         return probe.getsockname()[1]
+
+
+@pytest.fixture
+def ipad(browser: Browser, playwright: Playwright) -> Iterator[Callable[..., Page]]:
+    """A page as on an iPad: its screen size, touch, and no hover."""
+    device = {key: value for key, value in playwright.devices["iPad (gen 7)"].items() if key != "default_browser_type"}
+    contexts = []
+
+    def open_page(viewport: dict = PORTRAIT) -> Page:
+        context = browser.new_context(**{**device, "viewport": viewport, "screen": viewport})
+        contexts.append(context)
+        return context.new_page()
+
+    yield open_page
+    for context in contexts:
+        context.close()
