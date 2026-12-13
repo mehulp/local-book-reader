@@ -9,7 +9,6 @@
 
 const GAP = 4; // px between the button and the popover
 const MARGIN = 8; // px the popover keeps from the window's edges
-const MISSING = "The Dictionary isn't installed. Deploy again to add it.";
 
 export function createDictionary({ toggle, popover }) {
   const form = popover.querySelector("#dictionary-form");
@@ -66,17 +65,17 @@ export function createDictionary({ toggle, popover }) {
     result.replaceChildren(...shown);
   }
 
+  // The server says what's wrong with a word (422) or a missing Dictionary (503).
   async function answerFor(word) {
-    let response;
+    let response, answer;
     try {
       response = await fetch(`/api/dictionary?word=${encodeURIComponent(word)}`);
+      answer = await response.json();
     } catch {
-      return [message("Couldn't look that up.")];
+      return [message(response ? `Couldn't look that up (${response.status}).` : "Couldn't look that up.")];
     }
-    if (response.status === 422) return [message("Type a word to look it up.")];
-    if (response.status === 503) return [message(MISSING)];
+    if (response.status === 422 || response.status === 503) return [message(answer.detail)];
     if (!response.ok) return [message(`Couldn't look that up (${response.status}).`)];
-    const answer = await response.json();
     if (!answer.found) return [message(`No entry for “${answer.query}”.`)];
     return answer.entries.map(entryView);
   }

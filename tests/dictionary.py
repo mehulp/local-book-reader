@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from reader.dictionary import IrregularForm, Synset, Word, write
+from reader.dictionary import IrregularForm, Synset, WordSense, write
 
 
 @dataclass(frozen=True)
@@ -26,8 +26,10 @@ class SampleDictionary:
     """The file is written afresh after each word or irregular form, so it always says
     everything described so far. Nothing is written until something is described."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, edition: str = "sample"):
+        """`edition` is the WordNet edition the file says it was built from."""
         self.path = path
+        self.edition = edition
         self._words: list[tuple[str, str, tuple[Sense, ...]]] = []
         self._irregular_forms: list[IrregularForm] = []
 
@@ -44,7 +46,7 @@ class SampleDictionary:
 
     def _write(self) -> None:
         synsets: list[Synset] = []
-        senses: dict[tuple[str, str], list[str]] = {}
+        senses: list[WordSense] = []
         for lemma, pos, word_senses in self._words:
             for sense in word_senses:
                 synset = Synset(
@@ -54,8 +56,6 @@ class SampleDictionary:
                     members=(lemma, *sense.synonyms),
                 )
                 synsets.append(synset)
-                for member in synset.members:
-                    senses.setdefault((member, pos), []).append(synset.id)
-        words = [Word(lemma, pos, tuple(ids)) for (lemma, pos), ids in senses.items()]
+                senses.extend(WordSense(member, pos, synset.id) for member in synset.members)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        write(self.path, synsets, words, self._irregular_forms, edition="sample")
+        write(self.path, synsets, senses, self._irregular_forms, edition=self.edition)

@@ -5,6 +5,7 @@ import pytest
 from playwright.sync_api import Page, expect
 
 from tests.browser.reader_ui import active_viewer, open_book, reader_tab, show_shelf
+from tests.browser.test_library_drive import come_back_to_the_window, missing_drive
 from tests.dictionary import SampleDictionary, Sense
 
 
@@ -137,7 +138,8 @@ def test_esc_a_click_outside_a_click_in_the_viewer_and_a_tab_switch_close_it(pag
     expect(popover(page)).to_be_hidden()
 
     open_dictionary(page)
-    page.locator(".topbar").click(position={"x": 400, "y": 10})  # an empty stretch of the top bar
+    tabs = page.get_by_role("tablist", name="Reader Tabs")
+    tabs.click(position={"x": tabs.bounding_box()["width"] - 5, "y": 5})  # the strip's empty end
     expect(popover(page)).to_be_hidden()
 
     open_dictionary(page)
@@ -174,6 +176,21 @@ def test_a_book_that_cant_be_opened_still_offers_the_dictionary(page: Page, libr
     show_shelf(page)
     page.locator("#books .book").first.click()
     expect(page.get_by_role("alert").filter(has_text="This Book can't be opened")).to_be_visible()
+
+    open_dictionary(page)
+    look_up(page, "run")
+
+    expect(popover(page)).to_contain_text("move fast on foot")
+
+
+def test_with_the_library_drive_unplugged_it_still_looks_words_up(page: Page, library, serve, sample, tmp_path):
+    library.pdf("Fiction/Kim.pdf", pages=3)
+    page.goto(serve(dictionary=sample.path))
+    open_book(page, "Kim")
+
+    library.root.rename(tmp_path / "unplugged")
+    come_back_to_the_window(page)
+    expect(missing_drive(page)).to_be_visible()
 
     open_dictionary(page)
     look_up(page, "run")

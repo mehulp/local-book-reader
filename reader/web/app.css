@@ -23,7 +23,8 @@ body { display: flex; flex-direction: column; }
   background: var(--surface);
 }
 
-.tabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; overflow-x: auto; }
+/* The strip takes the bar's free space, so the buttons after it sit at its right end. */
+.tabs { flex: 1; display: flex; align-items: flex-end; gap: 2px; min-width: 0; overflow-x: auto; }
 
 .tab {
   font: inherit;
@@ -303,9 +304,6 @@ main { flex: 1; min-height: 0; position: relative; }
   color: var(--ink);
   cursor: pointer;
 }
-/* The first of them shown is pushed to the right. */
-.bookmarks-toggle, .bookmarks-toggle[hidden] + .dictionary-toggle,
-.bookmarks-toggle[hidden] + .dictionary-toggle[hidden] + .finished-book { margin-left: auto; }
 .bookmarks-toggle:hover, .dictionary-toggle:hover { color: var(--accent); border-color: var(--accent); }
 .bookmarks-toggle[hidden], .dictionary-toggle[hidden], .finished-book[hidden], .delete-book[hidden] { display: none; }
 .finished-book:hover { color: var(--accent); border-color: var(--accent); }

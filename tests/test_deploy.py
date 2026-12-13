@@ -18,6 +18,7 @@ import pytest
 from reader.config import load_config
 from reader.identity import APP_ID
 from reader.server import build_server
+from tests.dictionary import SampleDictionary, Sense
 from tests.test_launcher import _quiet, free_port, stops_soon, wait_until_listening
 
 REPO = Path(__file__).resolve().parent.parent
@@ -31,6 +32,7 @@ def load_deploy():
 
 
 deploy_script = load_deploy()
+PINNED_EDITION = deploy_script._load_script(REPO, "fetch_wordnet").EDITION
 
 
 class FakeTools:
@@ -137,15 +139,31 @@ def test_a_first_deploy_builds_the_dictionary_and_installs_it_with_the_code(sour
     assert (home / "app" / "reader" / "dictionary.sqlite").read_bytes() == b"a Dictionary"
 
 
-def test_a_dictionary_already_built_is_installed_without_building_it_again(source, home, start_menu):
-    (source / "reader" / "dictionary.sqlite").write_bytes(b"built last time")
+def built_from(edition: str, source: Path) -> bytes:
+    """A Dictionary in the source, as built last time from that WordNet edition."""
+    dictionary = SampleDictionary(source / "reader" / "dictionary.sqlite", edition=edition)
+    dictionary.word("wolf", "noun", Sense("a wild dog"))
+    return dictionary.path.read_bytes()
+
+
+def test_a_dictionary_built_from_the_pinned_edition_is_installed_without_building_it_again(source, home, start_menu):
+    built = built_from(PINNED_EDITION, source)
 
     def build_dictionary(dictionary: Path) -> None:
         raise AssertionError("built again")
 
     deploy(home, start_menu, source=source, build_dictionary=build_dictionary)
 
-    assert (home / "app" / "reader" / "dictionary.sqlite").read_bytes() == b"built last time"
+    assert (home / "app" / "reader" / "dictionary.sqlite").read_bytes() == built
+
+
+def test_a_dictionary_from_another_edition_is_built_again(source, home, start_menu):
+    built_from("2025", source)
+    built = []
+
+    deploy(home, start_menu, source=source, build_dictionary=built.append)
+
+    assert built == [source / "reader" / "dictionary.sqlite"]
 
 
 def test_the_build_tools_installed_are_the_ones_the_reader_is_built_with():

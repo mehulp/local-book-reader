@@ -111,6 +111,17 @@ def test_case_curly_apostrophes_punctuation_and_spaces_are_tidied_away(start_app
     assert entries(client, "O’Clock") == [("o'clock", "adverb")]
     assert entries(client, "ice \t  cream.") == [("ice cream", "noun")]
     assert entries(client, "ice creams") == [("ice cream", "noun")]
+    assert entries(client, "( “ wolves ” ),") == [("wolf", "noun")]
+
+
+def test_of_lemmas_told_apart_by_capitals_the_one_spelt_as_typed_comes_first(start_app, dictionary):
+    dictionary.word("Bush", "noun", Sense("a president of the United States"))
+    dictionary.word("bush", "noun", Sense("a low woody plant"))
+    client = start_app(dictionary=dictionary.path)
+
+    assert entries(client, "bush") == [("bush", "noun"), ("Bush", "noun")]
+    assert entries(client, "Bush") == [("Bush", "noun"), ("bush", "noun")]
+    assert entries(client, "bushes") == [("bush", "noun"), ("Bush", "noun")]  # lower-case first
 
 
 def test_an_unknown_word_is_not_found(start_app, sample):

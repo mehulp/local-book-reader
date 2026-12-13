@@ -5,22 +5,28 @@ The file is written once, by `write`, from WordNet's synsets, its words' senses 
 and its irregular forms: by scripts/fetch_wordnet.py from the release, and by the tests
 from a few sample entries. The reader only ever opens it read-only.
 
-Standard library only: the fetch script imports this from the deploy step's own Python."""
+Standard library only: the fetch script imports this from the deploy step's own Python,
+which may be reading the repository over the WSL share (\\\\wsl.localhost\\...)."""
 
 import json
 import os
 import re
+import shutil
 import sqlite3
+import tempfile
 import unicodedata
+import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal, NamedTuple
 
 DICTIONARY = Path(__file__).parent / "dictionary.sqlite"  # built by scripts/fetch_wordnet.py; gitignored
-PARTS_OF_SPEECH = ("noun", "verb", "adjective", "adverb")  # the order entries are listed in
+PartOfSpeech = Literal["noun", "verb", "adjective", "adverb"]
+PARTS_OF_SPEECH: tuple[PartOfSpeech, ...] = ("noun", "verb", "adjective", "adverb")  # the order entries come in
 LONGEST_WORD = 64  # characters, after the word is tidied
 
 # WordNet's suffix rules, in its order: an ending, and what replaces it.
-SUFFIX_RULES = {
+SUFFIX_RULES: dict[PartOfSpeech, list[tuple[str, str]]] = {
     "noun": [("s", ""), ("ses", "s"), ("xes", "x"), ("zes", "z"), ("ches", "ch"), ("shes", "sh"), ("men", "man"), ("ies", "y")],
     "verb": [("s", ""), ("ies", "y"), ("es", "e"), ("es", ""), ("ed", "e"), ("ed", ""), ("ing", "e"), ("ing", "")],
     "adjective": [("er", ""), ("est", ""), ("er", "e"), ("est", "e")],
@@ -28,7 +34,7 @@ SUFFIX_RULES = {
 }
 UNDOUBLED_AFTER = ("ing", "ed")  # running → runn → run; stopped → stopp → stop
 VOWELS = set("aeiou")
-APOSTROPHES = str.maketrans({"’": "'", "‘": "'", "ʼ": "'"})
+APOSTROPHES = str.maketrans({"\u2019": "'", "\u2018": "'", "\u02bc": "'"})  # ’ ‘ ʼ
 
 
 @dataclass(frozen=True)
@@ -42,12 +48,13 @@ class Synset:
 
 
 @dataclass(frozen=True)
-class Word:
-    """A lemma in one part of speech, and its senses' synsets, most common first."""
+class WordSense:
+    """A lemma in one part of speech having one of its senses. A lemma's senses are written
+    in the order given, the commonest first."""
 
     lemma: str
-    pos: str
-    synsets: tuple[str, ...]
+    pos: PartOfSpeech
+    synset: str
 
 
 @dataclass(frozen=True)
@@ -55,8 +62,15 @@ class IrregularForm:
     """A form WordNet's suffix rules can't undo: wolves → wolf, ran → run, better → good."""
 
     form: str
-    pos: str
+    pos: PartOfSpeech
     base: str
+
+
+class Headword(NamedTuple):
+    """What an entry is for: a lemma in one part of speech."""
+
+    lemma: str
+    pos: PartOfSpeech
 
 
 class DictionaryMissing(Exception):
@@ -77,49 +91,59 @@ CREATE INDEX irregular_forms_by_form ON irregular_forms (form, pos);
 """
 
 
-def write(path: Path, synsets: list[Synset], words: list[Word], irregular_forms: list[IrregularForm], edition: str) -> None:
-    """Write the Dictionary file at `path`, replacing any there. It appears whole or not at
-    all, so a build cut short never leaves a file that looks finished."""
+def write(
+    path: Path, synsets: list[Synset], senses: list[WordSense], irregular_forms: list[IrregularForm], edition: str
+) -> None:
+    """Write the Dictionary file at `path`, replacing any there. It's built on this machine's
+    own disk, never on a network share, and appears at `path` whole or not at all."""
     numbers = {synset.id: number for number, synset in enumerate(synsets, start=1)}
-    building = path.with_name(path.name + ".building")
-    building.unlink(missing_ok=True)
-    connection = sqlite3.connect(building)
-    try:
-        with connection:
-            connection.executescript(SCHEMA)
-            connection.execute("INSERT INTO meta VALUES ('edition', ?)", (edition,))
-            connection.executemany(
-                "INSERT INTO synsets VALUES (?, ?, ?, ?)",
-                [
-                    (numbers[s.id], s.definition, json.dumps(list(s.examples)), json.dumps(list(s.members)))
-                    for s in synsets
-                ],
-            )
-            connection.executemany(
-                "INSERT INTO senses VALUES (?, ?, ?, ?, ?)",
-                [
-                    (_key(word.lemma), word.lemma, word.pos, rank, numbers[synset])
-                    for word in words
-                    for rank, synset in enumerate(word.synsets)
-                ],
-            )
-            connection.executemany(
-                "INSERT INTO irregular_forms VALUES (?, ?, ?)",
-                [(_key(irregular.form), irregular.pos, irregular.base) for irregular in irregular_forms],
-            )
-        connection.execute("VACUUM")
-    finally:
-        connection.close()
-    os.replace(building, path)
+    ranks: dict[Headword, list[str]] = {}
+    for sense in senses:
+        held = ranks.setdefault(Headword(sense.lemma, sense.pos), [])
+        if sense.synset not in held:  # the same sense twice is one sense
+            held.append(sense.synset)
+    with tempfile.TemporaryDirectory() as building_in:
+        built = Path(building_in) / path.name
+        connection = sqlite3.connect(built)
+        try:
+            with connection:
+                connection.executescript(SCHEMA)
+                connection.execute("INSERT INTO meta VALUES ('edition', ?)", (edition,))
+                connection.executemany(
+                    "INSERT INTO synsets VALUES (?, ?, ?, ?)",
+                    [
+                        (numbers[s.id], s.definition, json.dumps(list(s.examples)), json.dumps(list(s.members)))
+                        for s in synsets
+                    ],
+                )
+                connection.executemany(
+                    "INSERT INTO senses VALUES (?, ?, ?, ?, ?)",
+                    [
+                        (_key(headword.lemma), headword.lemma, headword.pos, rank, numbers[synset])
+                        for headword, synset_ids in ranks.items()
+                        for rank, synset in enumerate(synset_ids)
+                    ],
+                )
+                connection.executemany(
+                    "INSERT INTO irregular_forms VALUES (?, ?, ?)",
+                    [(_key(irregular.form), irregular.pos, irregular.base) for irregular in irregular_forms],
+                )
+            connection.execute("VACUUM")
+        finally:
+            connection.close()
+        arriving = path.with_name(path.name + ".building")
+        shutil.copyfile(built, arriving)
+        os.replace(arriving, path)
 
 
 def edition(path: Path) -> str | None:
     """The WordNet edition the file was built from; None if there's no readable file."""
     try:
         with _open(path) as connection:
-            return connection.execute("SELECT value FROM meta WHERE key = 'edition'").fetchone()[0]
+            row = connection.execute("SELECT value FROM meta WHERE key = 'edition'").fetchone()
     except DictionaryMissing:
         return None
+    return row[0] if row else None
 
 
 def tidy(word: str) -> str:
@@ -141,33 +165,42 @@ def look_up(path: Path, typed: str) -> dict:
     if not query or len(query) > LONGEST_WORD or not any(character.isalpha() for character in query):
         raise NotAWord(query)
     with _open(path) as connection:
-        entries = [_entry(connection, lemma, pos) for lemma, pos in _base_forms(connection, _key(query))]
+        entries = [_entry(connection, headword) for headword in _headwords(connection, query)]
     return {"query": query, "found": bool(entries), "entries": entries}
 
 
 def _is_trimmed(character: str) -> bool:
-    return character.isspace() or unicodedata.category(character)[0] in "PS"
+    return character.isspace() or unicodedata.category(character).startswith("P")
 
 
-def _open(path: Path) -> "_Closing":
+def _open(path: Path) -> "_DictionarySession":
     """Read-only and immutable: the reader never writes to it, and nobody else changes it
     while it's open (ADR 0008)."""
     if not path.is_file():
         raise DictionaryMissing(path)
     connection = None
     try:
-        connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro&immutable=1", uri=True)
+        connection = sqlite3.connect(_read_only_uri(path), uri=True)
         connection.execute("SELECT 1 FROM senses LIMIT 1")
     except sqlite3.Error as error:
         if connection is not None:
             connection.close()
         raise DictionaryMissing(path) from error
-    return _Closing(connection)
+    return _DictionarySession(connection)
 
 
-class _Closing:
-    """A connection that closes at the end of its `with` block, and turns any database
-    error in it into DictionaryMissing (a file that isn't a Dictionary after all)."""
+def _read_only_uri(path: Path) -> str:
+    """SQLite's URI for the file, read-only and immutable. SQLite takes no host in a URI, so
+    a share's path (//wsl.localhost/Ubuntu/...) goes in the path, after an empty one."""
+    location = path.resolve().as_posix()
+    if not location.startswith("/"):  # C:/Users/...
+        location = "/" + location
+    return f"file://{urllib.parse.quote(location, safe='/:')}?mode=ro&immutable=1"
+
+
+class _DictionarySession:
+    """An open Dictionary, for one `with` block: closed at its end, and any database error
+    in it is DictionaryMissing (a file that isn't a Dictionary after all)."""
 
     def __init__(self, connection: sqlite3.Connection):
         self.connection = connection
@@ -181,33 +214,38 @@ class _Closing:
             raise DictionaryMissing() from error
 
 
-def _base_forms(connection: sqlite3.Connection, word: str) -> list[tuple[str, str]]:
-    """Morphy: the (lemma, part of speech) pairs the word may be, without repeats. First the
-    word itself, then the irregular forms' bases, then what the suffix rules give that
-    WordNet has; each of those by noun, verb, adjective and adverb."""
-    found: list[tuple[str, str]] = []
+def _headwords(connection: sqlite3.Connection, typed: str) -> list[Headword]:
+    """Morphy: the headwords the typed word may be, without repeats. First the word itself,
+    then the irregular forms' bases, then what the suffix rules give that WordNet has; each
+    of those by noun, verb, adjective and adverb. Of lemmas told apart only by capitals
+    (bush, Bush), the one spelt as typed comes first, then the lower-case one."""
+    word = _key(typed)
+    found: list[Headword] = []
 
-    def add(pairs) -> None:
-        for pair in pairs:
-            if pair not in found:
-                found.append(pair)
+    def add(headwords) -> None:
+        for headword in headwords:
+            if headword not in found:
+                found.append(headword)
 
-    def lemmas(key: str, pos: str) -> list[tuple[str, str]]:
-        rows = connection.execute("SELECT DISTINCT lemma FROM senses WHERE key = ? AND pos = ? ORDER BY lemma", (key, pos))
-        return [(lemma, pos) for (lemma,) in rows]
+    def spelt(key: str, pos: PartOfSpeech, preferred: str) -> list[Headword]:
+        rows = connection.execute(
+            "SELECT DISTINCT lemma FROM senses WHERE key = ? AND pos = ? ORDER BY lemma != ?, lemma != key, lemma",
+            (key, pos, preferred),
+        )
+        return [Headword(lemma, pos) for (lemma,) in rows]
 
     for pos in PARTS_OF_SPEECH:
-        add(lemmas(word, pos))
+        add(spelt(word, pos, typed))
     for pos in PARTS_OF_SPEECH:
         bases = connection.execute("SELECT base FROM irregular_forms WHERE form = ? AND pos = ?", (word, pos))
-        add((lemma, pos) for (base,) in bases for lemma, _ in lemmas(_key(base), pos) if lemma == base)
+        add(Headword(base, pos) for (base,) in bases if Headword(base, pos) in spelt(_key(base), pos, base))
     for pos in PARTS_OF_SPEECH:
         for stem in _stems(word, pos):
-            add(lemmas(stem, pos))
+            add(spelt(stem, pos, stem))
     return found
 
 
-def _stems(word: str, pos: str) -> list[str]:
+def _stems(word: str, pos: PartOfSpeech) -> list[str]:
     stems = []
     for ending, replacement in SUFFIX_RULES[pos]:
         if word.endswith(ending) and len(word) > len(ending):
@@ -222,22 +260,22 @@ def _doubled_consonant(stem: str) -> bool:
     return len(stem) >= 3 and stem[-1] == stem[-2] and stem[-1].isalpha() and stem[-1] not in VOWELS
 
 
-def _entry(connection: sqlite3.Connection, lemma: str, pos: str) -> dict:
+def _entry(connection: sqlite3.Connection, headword: Headword) -> dict:
     rows = connection.execute(
         """SELECT synsets.definition, synsets.examples, synsets.members FROM senses
            JOIN synsets ON synsets.id = senses.synset
            WHERE senses.key = ? AND senses.pos = ? AND senses.lemma = ? ORDER BY senses.rank""",
-        (_key(lemma), pos, lemma),
+        (_key(headword.lemma), headword.pos, headword.lemma),
     )
     senses = [
         {
             "definition": definition,
             "examples": json.loads(examples),
-            "synonyms": [_shown(member) for member in json.loads(members) if member != lemma],
+            "synonyms": [_shown(member) for member in json.loads(members) if member != headword.lemma],
         }
         for definition, examples, members in rows
     ]
-    return {"lemma": _shown(lemma), "pos": pos, "senses": senses}
+    return {"lemma": _shown(headword.lemma), "pos": headword.pos, "senses": senses}
 
 
 def _shown(lemma: str) -> str:

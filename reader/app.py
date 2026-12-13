@@ -116,6 +116,11 @@ def create_app(
         detail = "The Dictionary isn't installed. Deploy again to add it."
         return JSONResponse({"detail": detail, "reason": "dictionary_missing"}, status_code=503)
 
+    @app.exception_handler(dictionary.NotAWord)
+    def not_a_word(request: Request, error: dictionary.NotAWord) -> JSONResponse:
+        detail = f"Type a word of up to {dictionary.LONGEST_WORD} characters to look it up."
+        return JSONResponse({"detail": detail}, status_code=422)
+
     @app.exception_handler(moves.MoveRefused)
     def move_refused(request: Request, error: moves.MoveRefused) -> JSONResponse:
         return JSONResponse({"detail": str(error)}, status_code=409)
@@ -129,12 +134,7 @@ def create_app(
     # Never touches the Library or the Reader State, so it works while the drive is away.
     @app.get("/api/dictionary")
     def dictionary_lookup(word: str = "") -> dict:
-        try:
-            return dictionary.look_up(dictionary_path, word)
-        except dictionary.NotAWord:
-            raise HTTPException(
-                status_code=422, detail=f"Give a word of up to {dictionary.LONGEST_WORD} characters, with a letter in it"
-            ) from None
+        return dictionary.look_up(dictionary_path, word)
 
     @app.get("/api/health")
     def health() -> dict:
