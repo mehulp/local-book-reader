@@ -44,7 +44,7 @@ tailscale serve reset
 | 1 | The offline PDF reader: Shelf, Covers, Reader Tabs, exact Reading Positions, Continue Reading, the Windows launcher and deploy (#1) | Done |
 | 2 | Library management: Book counts, list view, choosing the Library Root in Settings, deleting Books and setting aside duplicates by moving them, never deleting them (ADR 0006) | Done |
 | 3 | Reading features: Reading Status (Not started / Reading / Finished), per-page Bookmarks and Notes (#34) | Done |
-| 4 | iPad and remote access, the dictionary and quotes: a background server mode, the reader reached from an iPad through `tailscale serve` (the server stays on localhost), an offline dictionary with synonyms, and selected text quoted into a new Bookmark's Note (#45) | Built; acceptance on the iPad in #53 |
+| 4 | iPad and remote access, the dictionary and quotes: a background server mode, the reader reached from an iPad through `tailscale serve` (the server stays on localhost), an offline dictionary with synonyms, and selected text quoted into a new Bookmark's Note (#45) | Done |
 | 5 | Comic/animation pipeline: a separate tool, plus the reader's metadata export hook (Notes included) if that tool turns out to need one | Later |
 
 Phases 4 and 5 swapped places on 2026-12-12, so the reader is complete end to end before the separate comic tool starts.
