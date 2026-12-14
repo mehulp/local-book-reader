@@ -35,6 +35,9 @@ class PdfPosition(BaseModel):
     scroll_ratio: Annotated[float, Field(ge=0, le=1)]  # offset from the page's top / its height
     writer: Annotated[str, Field(min_length=1, max_length=64)]  # one page load of the reader
     sequence: Annotated[int, Field(strict=True, ge=0)]  # orders that writer's saves
+    # False for the save a viewer sends after a minute open without moving: it marks the
+    # Book started, and leaves the place another device has saved since (#61).
+    moved: Annotated[bool, Field(strict=True)] = True
 
     def to_stored(self, now: datetime, tab_joined_at: datetime | None) -> StoredPosition:
         """`tab_joined_at`: when the Book's Reader Tab was opened, if it is open."""
@@ -71,4 +74,7 @@ def to_api(stored: StoredPosition) -> dict:
         "zoom": stored.zoom if stored.zoom in ZOOM_MODES else float(stored.zoom),
         "scroll_ratio": stored.scroll_ratio,
         "last_read_at": stored.last_read_at,
+        # Who saved it: a viewer catches up only on another page load's save (#61).
+        "writer": stored.writer,
+        "sequence": stored.sequence,
     }

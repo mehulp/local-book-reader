@@ -27,7 +27,7 @@ class Reader:
     def save_tabs_again(self) -> None:
         self._save_tabs(active=self.open[-1] if self.open else None)
 
-    def read(self, title: str, page: int, scroll_ratio: float = 0.0) -> None:
+    def read(self, title: str, page: int, scroll_ratio: float = 0.0, writer: str = "reader-1", moved: bool = True) -> None:
         response = self.client.put(
             f"/api/books/{self.ids[title]}/position",
             json={
@@ -35,8 +35,9 @@ class Reader:
                 "locator": {"type": "page", "value": page},
                 "zoom": "auto",
                 "scroll_ratio": scroll_ratio,
-                "writer": "reader-1",
+                "writer": writer,
                 "sequence": next(_sequence),
+                "moved": moved,
             },
         )
         assert response.status_code == 204
@@ -92,6 +93,21 @@ def test_a_book_read_on_page_1_for_a_minute_is_continue_reading(library, start_a
     reader.read("Kim", 1, scroll_ratio=0.5)
 
     assert reader.continue_reading() == ["Kim"]
+
+
+def test_a_minute_on_page_1_counts_even_when_another_device_has_saved_a_place_since(library, start_app, clock):
+    library.pdf("Fiction/Kim.pdf", pages=10)
+    library.pdf("Fiction/Shogun.pdf", pages=10)
+    reader = Reader(start_app(clock))
+    reader.open_book("Kim")
+    reader.open_book("Shogun")
+    reader.read("Shogun", 2, writer="ipad")
+    reader.read("Kim", 1, scroll_ratio=0.5, writer="ipad")
+
+    clock.advance(seconds=60)
+    reader.read("Kim", 1, writer="pc", moved=False)  # the PC's viewer, a minute open
+
+    assert reader.continue_reading() == ["Kim", "Shogun"]
 
 
 def test_saving_the_same_tabs_again_does_not_restart_the_minute(library, start_app, clock):

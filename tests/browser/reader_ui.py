@@ -150,3 +150,18 @@ def select_in_viewer(page: Page, words: str, number: int = 1) -> None:
         words,
         number,
     )
+
+
+def hold_position_saves(page: Page) -> list:
+    """From now on, Reading Position saves wait here until the test lets them go."""
+    held = []
+    page.route(
+        "**/position",
+        lambda route: held.append(route) if route.request.method != "GET" else route.fallback(),
+    )
+    return held
+
+
+def let_go(held: list) -> None:
+    for route in held:
+        route.continue_()

@@ -8,22 +8,25 @@
 //    (window hidden or closing, Book closed).
 // 4. Once the viewer has been open a minute, the next flush goes out even if nothing
 //    moved: a save that late tells the server the Book is started (see positions.py).
+//    It says it didn't move, so it never replaces a place another device saved (#61).
 // 5. Asking for the page being read, or jumping to a page (a Bookmark, #38), waits for
 //    the restore too; a jump is then saved like any other move.
+// 6. Coming back to the Book (catchUp) moves it to a place another device has saved
+//    since, as reopening it would. Catching up isn't saved: it isn't a move (#61).
 
 import { deferred } from "./deferred.js";
-import { stamped } from "./writer.js";
+import { WRITER, stamped } from "./writer.js";
 
 const SAVE_INTERVAL_MS = 2000;
 const STARTED_AFTER_MS = 60_000; // as the server's STARTED_AFTER
 const SETTLE_TIMEOUT_MS = 3000; // a save that never answers can't hold everything up
+// A refit to a resized window keeps the place only to within a PDF point or so: less
+// than this, as a share of the page, isn't a move, so a refit is never saved over
+// another device's place (#61).
+const REFIT_SLACK = 0.005;
 const ZOOM_MODES = ["page-width", "page-fit", "page-actual", "auto"];
 const SCROLL_VERTICAL = 0; // PDF.js ScrollMode.VERTICAL
 const SPREAD_NONE = 0; // PDF.js SpreadMode.NONE
-
-// The latest position sent for each Book during this page load. Reopening a Book uses
-// it over the server's copy, which may not have received that save yet.
-const latestSent = new Map();
 
 // Saves sent by fetch and not answered yet.
 const inFlight = new Set();
@@ -36,7 +39,9 @@ export function savesSettled() {
 }
 
 export function keepReadingPosition(viewerWindow, positionUrl) {
-  const saved = fetchPosition(positionUrl);
+  // Once this window's own saves are in, such as the one closing the Book just sent, the
+  // server's copy is the latest, whichever device saved it.
+  const saved = savesSettled().then(() => fetchPosition(positionUrl));
   const app = viewerWindow.PDFViewerApplication;
   let book = null; // the PDF this keeper is for; the viewer can be made to open others
   let stopped = false;
@@ -46,6 +51,8 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
   let timer = null;
   const openedAt = Date.now();
   let sentAfterAMinute = false;
+  let shownSave = null; // the save this viewer last restored or caught up with
+  let catchingUp = null; // the catch-up under way, if any
   const restored = deferred(); // settles once the saved place is restored
 
   app.initializedPromise.then(() => {
@@ -57,11 +64,11 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
     const fromServer = await saved;
     await whenShown(app.pdfViewer.container);
     if (stopped || app.pdfDocument !== book) return;
-    const position = latestSent.get(positionUrl) ?? fromServer;
-    const number = position && clampPage(app.pdfViewer, position.locator.value);
+    const number = fromServer && clampPage(app.pdfViewer, fromServer.locator.value);
     if (number) await loadPage(app, number);
     if (stopped || app.pdfDocument !== book) return;
-    if (position) restore(app.pdfViewer, number, position);
+    if (fromServer) restore(app.pdfViewer, number, fromServer);
+    shownSave = saveOf(fromServer);
     lastKnown = measure(app.pdfViewer);
     app.eventBus.on("updateviewarea", onViewChanged);
     restored.resolve();
@@ -91,11 +98,11 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
     clearTimeout(timer);
     timer = null;
     const aMinuteIn = Date.now() - openedAt >= STARTED_AFTER_MS;
-    if (!unsent && aMinuteIn && !sentAfterAMinute && lastKnown) unsent = lastKnown;
+    const moved = unsent !== null;
+    if (!moved && aMinuteIn && !sentAfterAMinute && lastKnown) unsent = lastKnown;
     if (!unsent) return;
     if (aMinuteIn) sentAfterAMinute = true;
-    const body = stamped(unsent);
-    latestSent.set(positionUrl, unsent);
+    const body = stamped({ ...unsent, moved });
     unsent = null;
     lastSentAt = Date.now();
     if (closing) {
@@ -111,6 +118,25 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
         .finally(() => inFlight.delete(request));
       inFlight.add(request);
     }
+  }
+
+  // Move to the place another device has saved since this viewer last looked, unless
+  // the Book has been moved here meanwhile: then this window's place is the newer one.
+  async function catchUp() {
+    await restored.promise;
+    const before = lastKnown;
+    await savesSettled(); // this window's own newer save mustn't be overtaken
+    const fromServer = await fetchPosition(positionUrl);
+    const save = saveOf(fromServer);
+    if (!save || save.writer === WRITER || sameSave(save, shownSave)) return;
+    if (!stillShowing() || !measure(app.pdfViewer)) return; // hidden: it catches up when shown
+    const number = clampPage(app.pdfViewer, fromServer.locator.value);
+    await loadPage(app, number);
+    // Moved here while the server was asked: this window's place is the newer one.
+    if (!stillShowing() || unsent || lastKnown !== before) return;
+    restore(app.pdfViewer, number, fromServer);
+    shownSave = save;
+    lastKnown = measure(app.pdfViewer); // so the viewer's own report of it isn't a move
   }
 
   return {
@@ -135,6 +161,11 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
       const page = app.pdfViewer.getPageView(target - 1).div;
       app.pdfViewer.container.scrollTop += pageTop(app.pdfViewer, page);
     },
+    // Coming back to the Book: catch up with another device. One at a time.
+    catchUp() {
+      catchingUp ??= catchUp().finally(() => (catchingUp = null));
+      return catchingUp;
+    },
     // The window is going away: send the latest position now, by beacon.
     flush() {
       send({ closing: true });
@@ -150,6 +181,15 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
       app.eventBus?.off("updateviewarea", onViewChanged);
     },
   };
+}
+
+// Which page load saved a position, and its how-manyth save; null for none.
+function saveOf(position) {
+  return position ? { writer: position.writer, sequence: position.sequence } : null;
+}
+
+function sameSave(a, b) {
+  return b !== null && a.writer === b.writer && a.sequence === b.sequence;
 }
 
 function delay(ms) {
@@ -258,6 +298,6 @@ function samePosition(a, b) {
     b !== null &&
     a.locator.value === b.locator.value &&
     a.zoom === b.zoom &&
-    a.scroll_ratio === b.scroll_ratio
+    Math.abs(a.scroll_ratio - b.scroll_ratio) < REFIT_SLACK
   );
 }

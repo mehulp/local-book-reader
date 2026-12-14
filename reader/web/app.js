@@ -195,9 +195,13 @@ function showView(view) {
 // Closing or hiding the window must not lose the last few seconds of reading. Hiding
 // saves by fetch, so a refresh of Continue Reading on coming back can wait for it;
 // closing uses a beacon, the surest way out of a page that is going away.
+// Coming back to the window, shown or focused again, the open Book catches up with a
+// place saved on another device meanwhile.
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") readerTabs.saveAll();
+  else readerTabs.catchUp();
 });
+window.addEventListener("focus", () => readerTabs.catchUp());
 window.addEventListener("pagehide", () => readerTabs.flushAll());
 categoryFilter.addEventListener("change", loadShelf);
 searchBox.addEventListener("input", () => {
