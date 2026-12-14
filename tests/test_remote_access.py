@@ -72,23 +72,14 @@ def test_an_allowed_host_on_another_port_is_answered_and_trusted_at_that_port_on
     assert client.post("/api/heartbeat", headers=remote(host=f"{TAILNET}:8443", origin=f"https://{TAILNET}")).status_code == 403
 
 
-def test_if_serve_rewrites_the_host_the_origin_still_decides(library, config, start_app):
-    client = start_app(allowed_hosts=(TAILNET,))
-    rewritten = {"host": f"127.0.0.1:{config.port}", "x-forwarded-host": TAILNET}
-
-    assert client.post("/api/heartbeat", headers={**rewritten, "origin": f"https://{TAILNET}"}).status_code == 200
-    assert client.post("/api/heartbeat", headers={**rewritten, "origin": "https://evil.example"}).status_code == 403
-
-
 def test_another_device_isnt_offered_the_folder_picker(library, start_app, folder_picker):
     client = start_app(allowed_hosts=(TAILNET,), folder_picker=folder_picker)
 
     assert client.get("/api/settings", headers={"host": TAILNET}).json()["can_browse"] is False
-    assert client.get("/api/settings", headers={"x-forwarded-host": TAILNET}).json()["can_browse"] is False
     refused = client.post("/api/settings/browse", headers=remote())
     assert refused.status_code == 403
     assert "Paste the folder's path" in refused.json()["detail"]
-    # Behind a rewritten Host with no X-Forwarded-Host, its Origin still gives it away.
+    # Naming an allowed host only in its Origin gives it away too.
     assert client.post("/api/settings/browse", headers={**OURS, "origin": f"https://{TAILNET}"}).status_code == 403
     assert folder_picker.opened == 0
 

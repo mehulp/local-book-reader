@@ -9,11 +9,11 @@ PC, from a name listed in `allowed_hosts` (`https://pc.tailnet.ts.net`).
   127.0.0.1 (DNS rebinding) still sends its own name, so it's refused.
 - **Origins:** anything a browser sends that changes something carries its page's Origin,
   which must be one of the reader's own pages: its window's, or `https://` and an allowed
-  host. These are listed outright rather than compared with the Host, so the check holds
-  whether Serve passes the browser's Host through or rewrites it.
-- **Remote:** a request that names an allowed host, in its Host, its X-Forwarded-Host (if
-  Serve rewrites the Host) or its Origin, comes from another device. Being taken for one
-  only takes something away (the folder picker), so none of these needs trusting further.
+  host. These are listed outright rather than compared with the Host.
+- **Remote:** a request that names an allowed host, in its Host or its Origin, comes from
+  another device. Serve passes the browser's Host through (checked by hand, ADR 0007).
+  Being taken for one only takes something away (the folder picker), so neither needs
+  trusting further.
 """
 
 from collections.abc import Mapping
@@ -47,8 +47,7 @@ class Hosts:
 
     def is_remote(self, headers: Mapping[str, str]) -> bool:
         """Whether the request came through an allowed host, from another device."""
-        forwarded = headers.get("x-forwarded-host", "").split(",")[0].strip()
-        named = [_address(f"https://{host}") for host in (headers.get("host", ""), forwarded)]
+        named = [_address(f"https://{headers.get('host', '')}")]
         if (origin := _address(headers.get("origin", ""))) and origin[0] == "https":
             named.append(origin)
         remote_names = {allowed.name for allowed in self.allowed}
