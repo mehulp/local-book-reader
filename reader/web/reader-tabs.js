@@ -49,6 +49,8 @@ export function createReaderTabs({
     // Coming back to the window by clicking straight into the viewer focuses only it.
     viewerWindow.addEventListener("focus", catchUp);
   });
+  window.addEventListener("resize", showActiveTab); // turning an iPad changes the strip's width
+
   shelfTab.addEventListener("click", () => {
     // Already on the Shelf: nothing changes, so nothing to save. This also keeps a click
     // during launch, before the tabs are restored, from saving an empty set over them.
@@ -176,13 +178,16 @@ export function createReaderTabs({
     // The window's title too: the launcher knows the window by it (reader/launcher.py).
     document.title = tab ? `${tab.book.title} · Local Book Reader` : "Local Book Reader";
     onActiveChanged(tab?.book ?? null);
-    // The strip scrolls when its tabs don't all fit: keep the active one in sight (#63).
-    // After the Book's buttons are shown, as they can narrow the strip.
-    (tab?.item ?? shelfTab).scrollIntoView({ block: "nearest", inline: "nearest" });
+    showActiveTab(); // after the Book's buttons are shown, as they can narrow the strip
 
     for (const extra of recent.filter((other) => other.iframe).slice(LIVE_VIEWERS)) discard(extra);
     if (saveTabs) save();
     if (tab === null && saveTabs) onShelfShown();
+  }
+
+  // The strip scrolls when its tabs don't all fit: keep the active one in sight (#63).
+  function showActiveTab() {
+    (active?.item ?? shelfTab).scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
   function closeTab(tab) {

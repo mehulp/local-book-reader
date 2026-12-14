@@ -54,10 +54,6 @@ body { display: flex; flex-direction: column; }
   background: #eaeef2;
 }
 
-/* The strip scrolls rather than squash the Shelf tab (by touch, its 44 px minimum would
-   otherwise let it shrink under the next tab, #63). */
-.shelf-tab { flex-shrink: 0; }
-
 .shelf-tab[aria-selected="true"], .reader-tab:has([aria-selected="true"]) {
   background: white;
   border-bottom-color: white;
@@ -530,15 +526,22 @@ main { flex: 1; min-height: 0; position: relative; }
     min-width: 44px;
   }
   .carry-over { display: flex; align-items: center; gap: 8px; min-height: 44px; } /* the whole label ticks the box */
+  /* Its 44 px minimum stands in for its text's width, so it would shrink under the next
+     tab: the strip scrolls instead (#63). */
+  .shelf-tab { flex-shrink: 0; }
+}
+
+/* By touch in portrait, whatever the width (an iPad, a Split View): two rows, so the
+   Book's buttons leave the Reader Tabs the full width (#63). The tabs stay on top, where
+   they are on the Shelf too, so they never move when a Book's buttons come and go. */
+@media (pointer: coarse) and (orientation: portrait) {
+  .topbar { flex-wrap: wrap; justify-content: flex-end; row-gap: 6px; }
+  .tabs { flex-basis: 100%; }
 }
 
 /* Too narrow by touch to give the Bookmarks panel its width (an iPad in portrait): it
    slides over the viewer instead, which keeps its width. A narrow PC window still squeezes. */
 @media (max-width: 999px) and (pointer: coarse) {
-  /* Two rows, so the Book's buttons leave the Reader Tabs the full width (#63): the
-     buttons on top, at the right; the tabs below, against the page they show. */
-  .topbar { flex-wrap: wrap; justify-content: flex-end; gap: 6px 8px; }
-  .tabs { order: 1; flex-basis: 100%; }
   .bookmarks-open #viewers { right: 0; }
   .bookmarks-panel { z-index: 2; max-width: 85vw; box-shadow: -4px 0 16px rgb(0 0 0 / 0.15); }
 }
