@@ -1,6 +1,7 @@
 """The reader by touch on an iPad (#49): no action hidden behind hover, touch targets big
 enough to tap, a Shelf that fits portrait and landscape, a Reader Tabs strip that scrolls,
-and a Bookmarks panel that slides over the viewer in portrait. Played by Chromium with an
+a Bookmarks panel that slides over the viewer in portrait, and in portrait a top bar of two
+rows, the Book's buttons above the Reader Tabs (#63). Played by Chromium with an
 iPad's screen, touch and no hover; Safari itself is checked by hand (#53). On the PC,
 nothing changes."""
 
@@ -290,3 +291,97 @@ def test_a_narrow_pc_window_still_gives_the_bookmarks_panel_its_width(page: Page
     open_bookmarks_panel(page)
 
     assert viewers.bounding_box()["width"] == width - bookmarks_panel(page).bounding_box()["width"]
+
+
+def open_all(page: Page, count: int) -> None:
+    """Open the Shelf's first `count` Books, each in its own Reader Tab, by tap."""
+    for opened in range(1, count + 1):
+        show_shelf(page)
+        page.locator("#books .book").nth(opened - 1).tap()
+        expect(page.locator(".reader-tab")).to_have_count(opened)
+
+
+def in_view_in_the_strip(page: Page, element: Locator) -> bool:
+    strip = page.get_by_role("tablist", name="Reader Tabs").bounding_box()
+    box = element.bounding_box()
+    return box["x"] >= strip["x"] - 1 and box["x"] + box["width"] <= strip["x"] + strip["width"] + 1
+
+
+def same_row(element: Locator, other: Locator) -> bool:
+    box, other_box = element.bounding_box(), other.bounding_box()
+    return box["y"] < other_box["y"] + other_box["height"] and other_box["y"] < box["y"] + box["height"]
+
+
+def test_in_portrait_the_books_buttons_sit_above_a_tab_strip_as_wide_as_the_screen(ipad, library, serve):
+    for book_file in BOOK_FILES_WITH_LONG_TITLES:
+        library.pdf(book_file)
+    page = ipad()
+    page.goto(serve())
+    open_all(page, 4)
+
+    strip = page.get_by_role("tablist", name="Reader Tabs")
+    strip_box = strip.bounding_box()
+    assert strip_box["width"] >= PORTRAIT["width"] - 16  # the bar's padding only
+    buttons = page.locator(".bar-button:visible").all()
+    assert len(buttons) == 4
+    for button in buttons:
+        box = button.bounding_box()
+        assert box["y"] + box["height"] <= strip_box["y"], button.evaluate("e => e.outerHTML")  # above, not over
+        assert_tappable(button)
+    shelf_tab = page.get_by_role("tab", name="Shelf", exact=True)
+    assert shelf_tab.evaluate("tab => tab.scrollWidth <= tab.clientWidth"), "the Shelf tab is squashed"
+    assert in_view_in_the_strip(page, shelf_tab) or strip.evaluate("strip => strip.scrollLeft > 0")
+
+
+def test_the_shelf_tab_is_never_squashed(ipad, library, serve):
+    for book_file in BOOK_FILES_WITH_LONG_TITLES:
+        library.pdf(book_file)
+    page = ipad(LANDSCAPE)
+    page.goto(serve())
+    open_all(page, len(BOOK_FILES_WITH_LONG_TITLES))
+
+    page.get_by_role("tablist", name="Reader Tabs").evaluate("strip => { strip.scrollLeft = 0; }")
+    shelf_tab = page.get_by_role("tab", name="Shelf", exact=True)
+    assert shelf_tab.evaluate("tab => tab.scrollWidth <= tab.clientWidth"), "the Shelf tab is squashed"
+    assert shelf_tab.bounding_box()["width"] >= TOUCH_TARGET
+
+
+@pytest.mark.parametrize("viewport", [PORTRAIT, LANDSCAPE], ids=["portrait", "landscape"])
+def test_the_active_books_tab_is_scrolled_into_view(ipad, library, serve, viewport):
+    for book_file in BOOK_FILES_WITH_LONG_TITLES:
+        library.pdf(book_file)
+    page = ipad(viewport)
+    page.goto(serve())
+    open_all(page, len(BOOK_FILES_WITH_LONG_TITLES))
+    tabs = page.locator(".reader-tab")
+    assert in_view_in_the_strip(page, tabs.last), "the Book just opened is off the strip"
+
+    show_shelf(page)
+    page.locator("#books .book").first.tap()  # its tab is at the far start of the strip
+
+    expect(tabs.first.locator('[aria-selected="true"]')).to_have_count(1)
+    assert in_view_in_the_strip(page, tabs.first), "the Book switched to is off the strip"
+
+
+@pytest.mark.parametrize("viewport", [LANDSCAPE, WIDEST], ids=["landscape", "widest"])
+def test_in_landscape_the_top_bar_stays_one_row(ipad, library, serve, viewport):
+    for book_file in BOOK_FILES_WITH_LONG_TITLES:
+        library.pdf(book_file)
+    page = ipad(viewport)
+    page.goto(serve())
+    open_all(page, 2)
+
+    strip = page.get_by_role("tablist", name="Reader Tabs")
+    for button in page.locator(".bar-button:visible").all():
+        assert same_row(button, strip), button.evaluate("e => e.outerHTML")
+
+
+def test_a_narrow_pc_window_keeps_one_row(page: Page, library, serve):
+    library.pdf("Fiction/Kim.pdf", pages=3)
+    page.set_viewport_size(PORTRAIT)  # as narrow as an iPad in portrait, but with a mouse
+    page.goto(serve())
+    open_book(page, "Kim")
+
+    strip = page.get_by_role("tablist", name="Reader Tabs")
+    for button in page.locator(".bar-button:visible").all():
+        assert same_row(button, strip), button.evaluate("e => e.outerHTML")

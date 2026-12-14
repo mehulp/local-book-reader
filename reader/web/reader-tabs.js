@@ -176,6 +176,9 @@ export function createReaderTabs({
     // The window's title too: the launcher knows the window by it (reader/launcher.py).
     document.title = tab ? `${tab.book.title} · Local Book Reader` : "Local Book Reader";
     onActiveChanged(tab?.book ?? null);
+    // The strip scrolls when its tabs don't all fit: keep the active one in sight (#63).
+    // After the Book's buttons are shown, as they can narrow the strip.
+    (tab?.item ?? shelfTab).scrollIntoView({ block: "nearest", inline: "nearest" });
 
     for (const extra of recent.filter((other) => other.iframe).slice(LIVE_VIEWERS)) discard(extra);
     if (saveTabs) save();
