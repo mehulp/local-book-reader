@@ -20,6 +20,10 @@ import { WRITER, stamped } from "./writer.js";
 const SAVE_INTERVAL_MS = 2000;
 const STARTED_AFTER_MS = 60_000; // as the server's STARTED_AFTER
 const SETTLE_TIMEOUT_MS = 3000; // a save that never answers can't hold everything up
+// A refit to a resized window keeps the place only to within a PDF point or so: less
+// than this, as a share of the page, isn't a move, so a refit is never saved over
+// another device's place (#61).
+const REFIT_SLACK = 0.005;
 const ZOOM_MODES = ["page-width", "page-fit", "page-actual", "auto"];
 const SCROLL_VERTICAL = 0; // PDF.js ScrollMode.VERTICAL
 const SPREAD_NONE = 0; // PDF.js SpreadMode.NONE
@@ -121,6 +125,7 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
   async function catchUp() {
     await restored.promise;
     const before = lastKnown;
+    await savesSettled(); // this window's own newer save mustn't be overtaken
     const fromServer = await fetchPosition(positionUrl);
     const save = saveOf(fromServer);
     if (!save || save.writer === WRITER || sameSave(save, shownSave)) return;
@@ -293,6 +298,6 @@ function samePosition(a, b) {
     b !== null &&
     a.locator.value === b.locator.value &&
     a.zoom === b.zoom &&
-    a.scroll_ratio === b.scroll_ratio
+    Math.abs(a.scroll_ratio - b.scroll_ratio) < REFIT_SLACK
   );
 }

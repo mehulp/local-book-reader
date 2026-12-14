@@ -47,9 +47,7 @@ export function createReaderTabs({
     tab.watcher?.stop(); // it was watching the old viewer
     tab.watcher = onViewerLoaded(viewerWindow, tab.iframe);
     // Coming back to the window by clicking straight into the viewer focuses only it.
-    viewerWindow.addEventListener("focus", () => {
-      if (tab === active) tab.keeper?.catchUp();
-    });
+    viewerWindow.addEventListener("focus", catchUp);
   });
   shelfTab.addEventListener("click", () => {
     // Already on the Shelf: nothing changes, so nothing to save. This also keeps a click

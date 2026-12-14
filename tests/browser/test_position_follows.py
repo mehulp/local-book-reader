@@ -11,14 +11,14 @@ import pytest
 from playwright.sync_api import Page
 
 from tests.browser.reader_ui import (
-    active_viewer,
     book_titled,
     close_book,
+    hold_position_saves,
+    let_go,
     open_book,
     reader_tab,
     viewer_eval,
 )
-from tests.browser.test_continue_reading import hold_position_saves, let_go
 from tests.browser.test_library_drive import come_back_to_the_window
 from tests.browser.test_reading_position import record_saves, scroll_to
 
@@ -47,19 +47,28 @@ def where_reading(page: Page) -> tuple[int, float] | None:
     return tuple(where) if where else None
 
 
+def wait_for(page: Page, check: Callable[[], object]) -> bool:
+    """Whether `check()` comes true within ten seconds."""
+    for _ in range(200):
+        if check():
+            return True
+        page.wait_for_timeout(50)
+    return False
+
+
 def wait_until_reading(page: Page, number: int, ratio: float | None = None) -> None:
     """Wait until the top edge of the viewer is on this page (and this far down it)."""
-    for _ in range(200):
+
+    def reading() -> bool:
         where = where_reading(page)
-        if where and where[0] == number and (ratio is None or abs(where[1] - ratio) <= 0.02):
-            return
-        page.wait_for_timeout(50)
-    raise AssertionError(f"reading {where_reading(page)}, wanted page {number} at {ratio}")
+        return bool(where) and where[0] == number and (ratio is None or abs(where[1] - ratio) <= 0.02)
+
+    assert wait_for(page, reading), f"reading {where_reading(page)}, wanted page {number} at {ratio}"
 
 
-def still_reading(page: Page, number: int, ratio: float) -> None:
+def still_reading(page: Page, number: int, ratio: float, after_ms: int = 1000) -> None:
     """Give a catch-up that shouldn't happen time to happen, then check it didn't."""
-    page.wait_for_timeout(1000)
+    page.wait_for_timeout(after_ms)
     wait_until_reading(page, number, ratio)
 
 
@@ -71,16 +80,16 @@ def saved_place(page: Page, base_url: str) -> dict:
 def read_to(page: Page, base_url: str, number: int, ratio: float) -> None:
     """Scroll there, and wait until the server has it."""
     scroll_to(page, number, ratio)
-    for _ in range(100):
+
+    def saved() -> bool:
         place = saved_place(page, base_url)
-        if place and place["locator"]["value"] == number and abs(place["scroll_ratio"] - ratio) <= 0.01:
-            return
-        page.wait_for_timeout(50)
-    raise AssertionError(f"saved {saved_place(page, base_url)}, wanted page {number} at {ratio}")
+        return bool(place) and place["locator"]["value"] == number and abs(place["scroll_ratio"] - ratio) <= 0.01
+
+    assert wait_for(page, saved), f"saved {saved_place(page, base_url)}, wanted page {number} at {ratio}"
 
 
 @pytest.fixture
-def kim(library) -> None:
+def books(library) -> None:
     library.pdf("Fiction/Kim.pdf", pages=50, text="Kim")
     library.pdf("Fiction/Shogun.pdf", pages=5, text="Shogun")
 
@@ -106,7 +115,7 @@ def tab_made_active(page: Page) -> None:
 
 @pytest.mark.parametrize("come_back", [shown_again, window_focused, viewer_focused, tab_made_active])
 def test_the_book_left_open_on_the_pc_moves_to_where_i_read_on_the_ipad(
-    page: Page, ipad, kim, serve, come_back: Callable[[Page], None]
+    page: Page, ipad, books, serve, come_back: Callable[[Page], None]
 ):
     base_url = serve()
     page.goto(base_url)
@@ -129,7 +138,7 @@ def test_the_book_left_open_on_the_pc_moves_to_where_i_read_on_the_ipad(
     assert saved_place(page, base_url)["locator"]["value"] == 37
 
 
-def test_the_book_left_open_on_the_ipad_moves_to_where_i_read_on_the_pc(page: Page, ipad, kim, serve):
+def test_the_book_left_open_on_the_ipad_moves_to_where_i_read_on_the_pc(page: Page, ipad, books, serve):
     base_url = serve()
     tablet = ipad()
     tablet.goto(base_url)
@@ -145,7 +154,7 @@ def test_the_book_left_open_on_the_ipad_moves_to_where_i_read_on_the_pc(page: Pa
     wait_until_reading(tablet, 20, 0.3)
 
 
-def test_reopening_the_book_on_the_pc_opens_it_where_i_read_on_the_ipad(page: Page, ipad, kim, serve):
+def test_reopening_the_book_on_the_pc_opens_it_where_i_read_on_the_ipad(page: Page, ipad, books, serve):
     base_url = serve()
     page.goto(base_url)
     open_book(page, "Kim")
@@ -162,7 +171,7 @@ def test_reopening_the_book_on_the_pc_opens_it_where_i_read_on_the_ipad(page: Pa
     wait_until_reading(page, 37, 0.5)
 
 
-def test_the_pc_open_a_minute_does_not_undo_where_i_read_on_the_ipad(page: Page, ipad, kim, serve):
+def test_the_pc_open_a_minute_does_not_undo_where_i_read_on_the_ipad(page: Page, ipad, books, serve):
     base_url = serve()
     page.clock.install()
     page.goto(base_url)
@@ -178,17 +187,14 @@ def test_the_pc_open_a_minute_does_not_undo_where_i_read_on_the_ipad(page: Page,
     page.clock.fast_forward("01:05")
     close_book(page, "Kim")  # its save marks Kim started, as it was open a minute
 
-    for _ in range(100):
-        if pc_saves:
-            break
-        page.wait_for_timeout(50)
+    assert wait_for(page, lambda: pc_saves)
     assert [save["moved"] for save in pc_saves] == [False]
     page.wait_for_timeout(300)
     place = saved_place(page, base_url)
     assert place["locator"]["value"] == 37 and abs(place["scroll_ratio"] - 0.5) <= 0.01
 
 
-def test_coming_back_leaves_a_book_i_have_moved_in_since_the_ipad_saved(page: Page, ipad, kim, serve):
+def test_coming_back_leaves_a_book_i_have_moved_in_since_the_ipad_saved(page: Page, ipad, books, serve):
     base_url = serve()
     page.goto(base_url)
     open_book(page, "Kim")
@@ -206,11 +212,11 @@ def test_coming_back_leaves_a_book_i_have_moved_in_since_the_ipad_saved(page: Pa
     page.wait_for_timeout(2500)  # sent, past the 2 s between saves, and held up
     shown_again(page)  # the server still has the iPad's 37, which the PC has already shown
 
-    still_reading(page, 39, 0.2)
+    still_reading(page, 39, 0.2, after_ms=4000)  # past the 3 s a catch-up waits for the PC's save
     let_go(held)
 
 
-def test_coming_back_leaves_a_book_moved_while_the_server_was_asked(page: Page, ipad, kim, serve):
+def test_coming_back_leaves_a_book_moved_while_the_server_was_asked(page: Page, ipad, books, serve):
     base_url = serve()
     page.goto(base_url)
     open_book(page, "Kim")
@@ -224,10 +230,7 @@ def test_coming_back_leaves_a_book_moved_while_the_server_was_asked(page: Page, 
     asked = []
     page.route("**/position", lambda route: asked.append(route) if route.request.method == "GET" else route.fallback())
     shown_again(page)
-    for _ in range(100):
-        if asked:
-            break
-        page.wait_for_timeout(50)
+    assert wait_for(page, lambda: asked)
     answer = asked[0].fetch()  # the iPad's 37, as the server has it now
     scroll_to(page, 39, 0.2)  # reading on while that answer is on its way
     page.wait_for_timeout(300)
@@ -236,7 +239,7 @@ def test_coming_back_leaves_a_book_moved_while_the_server_was_asked(page: Page, 
     still_reading(page, 39, 0.2)
 
 
-def test_coming_back_to_the_book_i_moved_last_leaves_it_alone(page: Page, ipad, kim, serve):
+def test_coming_back_to_the_book_i_moved_last_leaves_it_alone(page: Page, ipad, books, serve):
     base_url = serve()
     tablet = ipad()
     tablet.goto(base_url)
@@ -254,3 +257,45 @@ def test_coming_back_to_the_book_i_moved_last_leaves_it_alone(page: Page, ipad, 
 
     still_reading(page, 21, 0.4)
     let_go(held)
+
+
+def test_a_refit_on_the_pc_is_not_a_move(page: Page, ipad, books, serve):
+    base_url = serve()
+    page.goto(base_url)
+    open_book(page, "Kim")
+    read_to(page, base_url, 36, 0.1)
+    tablet = ipad()
+    tablet.goto(base_url)
+    open_book(tablet, "Kim")
+    wait_until_reading(tablet, 36)
+    read_to(tablet, base_url, 37, 0.5)
+    pc_saves = record_saves(page)
+
+    page.set_viewport_size({"width": 1000, "height": 640})  # the PC's window resized: the viewer refits
+    page.wait_for_timeout(2500)
+    shown_again(page)
+
+    wait_until_reading(page, 37, 0.5)
+    assert pc_saves == []
+
+
+def test_coming_back_waits_for_the_pcs_own_newer_save(page: Page, ipad, books, serve):
+    base_url = serve()
+    page.goto(base_url)
+    open_book(page, "Kim")
+    read_to(page, base_url, 36, 0.1)
+    tablet = ipad()
+    tablet.goto(base_url)
+    open_book(tablet, "Kim")
+    wait_until_reading(tablet, 36)
+    read_to(tablet, base_url, 37, 0.5)  # not yet seen on the PC
+
+    held = hold_position_saves(page)
+    scroll_to(page, 39, 0.2)
+    page.wait_for_timeout(2500)  # the PC's save of 39 is on its way, slowly
+    shown_again(page)
+    page.wait_for_timeout(1000)
+    let_go(held)
+
+    still_reading(page, 39, 0.2)
+    assert saved_place(page, base_url)["locator"]["value"] == 39

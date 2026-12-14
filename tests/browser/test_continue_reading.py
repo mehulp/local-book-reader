@@ -6,6 +6,8 @@ from tests.browser.reader_ui import (
     close_book,
     continue_card,
     continue_reading,
+    hold_position_saves,
+    let_go,
     open_book,
     reader_tab,
     show_shelf,
@@ -50,21 +52,6 @@ def test_the_row_is_hidden_until_a_book_is_started(page: Page, library, serve):
     page.reload()
     expect(page.locator("#books .book")).to_have_count(1)
     expect(continue_reading(page)).to_be_hidden()
-
-
-def hold_position_saves(page: Page) -> list:
-    """From now on, Reading Position saves wait here until the test lets them go."""
-    held = []
-    page.route(
-        "**/position",
-        lambda route: held.append(route) if route.request.method != "GET" else route.fallback(),
-    )
-    return held
-
-
-def let_go(held: list) -> None:
-    for route in held:
-        route.continue_()
 
 
 def minute_passes(page: Page, clock) -> None:

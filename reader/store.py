@@ -166,7 +166,7 @@ class StoredPosition:
 
 BOOKMARK_FIELDS = "format, locator_type, locator_value, label, note, created_at, updated_at"
 BOOKMARK_COLUMNS = f"bookmark_id, {BOOKMARK_FIELDS}"
-MAX_ROW_ID = 2**63 - 1
+MAX_ROW_ID = 2**63 - 1  # SQLite's largest INTEGER: a bigger id names no Bookmark
 # A save that moved replaces the saved place, unless its writer has already saved a later one.
 PLACE_UPDATE = (
     "format = excluded.format, locator_type = excluded.locator_type,"
@@ -175,7 +175,7 @@ PLACE_UPDATE = (
     " writer = excluded.writer, sequence = excluded.sequence"
     " WHERE excluded.writer != reading_positions.writer"
     " OR excluded.sequence > reading_positions.sequence"
-)  # SQLite's largest INTEGER: a bigger id names no Bookmark
+)
 
 
 @dataclass(frozen=True)
@@ -384,7 +384,7 @@ class ReaderStateStore:
                 self._db.execute("UPDATE reading_positions SET started = 1 WHERE book_id = ?", (book_id,))
 
     def save_current_position(
-        self, book_id: str, position_at: Callable[[str | None], StoredPosition], moved: bool = True
+        self, book_id: str, position_at: Callable[[str | None], StoredPosition], moved: bool
     ) -> None:
         """Save to the Book that stands for this one now (see current_book_id), in one
         step with finding it, so a scan's carry-over can't land in between and leave the

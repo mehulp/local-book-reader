@@ -4,7 +4,7 @@ import json
 
 from playwright.sync_api import Page, expect
 
-from tests.browser.reader_ui import active_viewer, close_book, open_book, show_shelf, viewer_eval
+from tests.browser.reader_ui import active_viewer, close_book, hold_position_saves, let_go, open_book, show_shelf, viewer_eval
 
 # Where a page's top edge sits, in pixels from the top of the viewer's scrolling area.
 PAGE_TOP_ON_SCREEN = """([number]) => {
@@ -173,17 +173,14 @@ def test_reopening_at_once_lands_on_the_latest_place_once_its_save_arrives(page:
     open_book(page, "Kim")
     scroll_to(page, 10, 0.5)
     page.wait_for_timeout(300)
-    # From here saves are slow to reach the server: still on their way at the reopen.
-    held = []
-    page.route("**/position", lambda route: held.append(route) if route.request.method != "GET" else route.fallback())
+    held = hold_position_saves(page)  # slow to reach the server: still on their way at the reopen
     scroll_to(page, 40, 0.5)
     page_40_top = viewer_eval(page, PAGE_TOP_ON_SCREEN, 40)
     close_book(page, "Kim")  # its viewer goes; reopening rebuilds it
 
     open_book(page, "Kim")
     page.wait_for_timeout(1000)
-    for route in held:
-        route.continue_()
+    let_go(held)
 
     wait_until_page_top_is(page, 40, page_40_top)
 
