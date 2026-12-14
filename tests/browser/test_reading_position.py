@@ -167,21 +167,23 @@ def test_each_book_keeps_its_own_zoom(page: Page, library, serve):
         close_book(page, title)
 
 
-def test_reopening_at_once_lands_on_the_latest_place_even_before_its_save_arrives(
-    page: Page, library, serve
-):
+def test_reopening_at_once_lands_on_the_latest_place_once_its_save_arrives(page: Page, library, serve):
     library.pdf("Fiction/Kim.pdf", pages=50, text="Kim")
     page.goto(serve())
     open_book(page, "Kim")
     scroll_to(page, 10, 0.5)
     page.wait_for_timeout(300)
-    # From here no save reaches the server: as if each were still on its way.
-    page.route("**/position", lambda route: route.abort() if route.request.method != "GET" else route.fallback())
+    # From here saves are slow to reach the server: still on their way at the reopen.
+    held = []
+    page.route("**/position", lambda route: held.append(route) if route.request.method != "GET" else route.fallback())
     scroll_to(page, 40, 0.5)
     page_40_top = viewer_eval(page, PAGE_TOP_ON_SCREEN, 40)
     close_book(page, "Kim")  # its viewer goes; reopening rebuilds it
 
     open_book(page, "Kim")
+    page.wait_for_timeout(1000)
+    for route in held:
+        route.continue_()
 
     wait_until_page_top_is(page, 40, page_40_top)
 

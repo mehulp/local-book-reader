@@ -307,7 +307,7 @@ def create_app(
         def stored(joined_at: str | None) -> StoredPosition:
             return position.to_stored(clock(), datetime.fromisoformat(joined_at) if joined_at else None)
 
-        store.save_current_position(book_id, stored)
+        store.save_current_position(book_id, stored, moved=position.moved)
 
     # Finished is set by hand only: PUT marks the Book Finished and DELETE clears the mark.
     # Each, and GET, says what the Book's Reading Status is now. All three act on the Book

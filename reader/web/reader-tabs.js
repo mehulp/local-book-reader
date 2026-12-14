@@ -3,7 +3,8 @@
 // At most two viewers are live: the active tab's and the most recently used other one
 // (ADR 0004). The rest are discarded, flushing their Reading Position, and rebuilt from
 // it when activated. A live viewer in the background is simply hidden: it keeps its
-// place, sends no saves, and refits to the window when shown again.
+// place, sends no saves, and refits to the window when shown again. Coming back to a
+// Book, by its tab or to the window, catches it up with another device (#61).
 
 import { deferred } from "./deferred.js";
 import { keepReadingPosition, savesSettled } from "./reading-position.js";
@@ -45,6 +46,10 @@ export function createReaderTabs({
     tab.passageKeeper = keepSelectedPassage(viewerWindow);
     tab.watcher?.stop(); // it was watching the old viewer
     tab.watcher = onViewerLoaded(viewerWindow, tab.iframe);
+    // Coming back to the window by clicking straight into the viewer focuses only it.
+    viewerWindow.addEventListener("focus", () => {
+      if (tab === active) tab.keeper?.catchUp();
+    });
   });
   shelfTab.addEventListener("click", () => {
     // Already on the Shelf: nothing changes, so nothing to save. This also keeps a click
@@ -85,6 +90,11 @@ export function createReaderTabs({
   // The window is going away: send every live viewer's latest Reading Position by beacon.
   function flushAll() {
     for (const tab of tabs) tab.keeper?.flush();
+  }
+
+  // Coming back to the window: the active tab's Book catches up with another device.
+  function catchUp() {
+    active?.keeper?.catchUp();
   }
 
   // Send every live viewer's latest Reading Position now; see savesSettled().
@@ -151,9 +161,11 @@ export function createReaderTabs({
 
   function activate(tab, { save: saveTabs = true } = {}) {
     if (tab !== active) for (const other of tabs) other.passageKeeper?.forget(); // a switch ends a quote
+    const previous = active;
     active = tab;
     if (tab) recent = [tab, ...recent.filter((other) => other !== tab)];
     if (tab && !tab.book.unreadable && !tab.iframe) loadViewer(tab);
+    else if (tab !== previous) tab?.keeper?.catchUp(); // a live viewer, shown again
 
     shelfTab.setAttribute("aria-selected", String(tab === null));
     for (const other of tabs) {
@@ -218,7 +230,7 @@ export function createReaderTabs({
       .catch(() => {}); // the next change saves the whole set again
   }
 
-  return { open, restore, close, showShelf, flushAll, saveAll, currentPage, selectedPassage, goToPage };
+  return { open, restore, close, showShelf, flushAll, saveAll, catchUp, currentPage, selectedPassage, goToPage };
 }
 
 // The saved tab set, or null if it couldn't be read: then no tabs are restored, and the

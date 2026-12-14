@@ -166,7 +166,16 @@ class StoredPosition:
 
 BOOKMARK_FIELDS = "format, locator_type, locator_value, label, note, created_at, updated_at"
 BOOKMARK_COLUMNS = f"bookmark_id, {BOOKMARK_FIELDS}"
-MAX_ROW_ID = 2**63 - 1  # SQLite's largest INTEGER: a bigger id names no Bookmark
+MAX_ROW_ID = 2**63 - 1
+# A save that moved replaces the saved place, unless its writer has already saved a later one.
+PLACE_UPDATE = (
+    "format = excluded.format, locator_type = excluded.locator_type,"
+    " locator_value = excluded.locator_value, zoom = excluded.zoom,"
+    " scroll_ratio = excluded.scroll_ratio, last_read_at = excluded.last_read_at,"
+    " writer = excluded.writer, sequence = excluded.sequence"
+    " WHERE excluded.writer != reading_positions.writer"
+    " OR excluded.sequence > reading_positions.sequence"
+)  # SQLite's largest INTEGER: a bigger id names no Bookmark
 
 
 @dataclass(frozen=True)
@@ -345,22 +354,19 @@ class ReaderStateStore:
             for book_id, (paths, categories, (inspected, page_count, unreadable, started, finished)) in grouped.items()
         ]
 
-    def save_position(self, book_id: str, position: StoredPosition) -> None:
+    def save_position(self, book_id: str, position: StoredPosition, moved: bool = True) -> None:
         """Save, unless the same writer has already saved a later one: two saves can
         arrive out of order (a throttled save, then the flush as the window closes).
+        A save that didn't move (`moved` false) keeps the place already saved, which may
+        be another device's, and only says when the Book was last read.
         Started is sticky, and set by any save that says so, late or not."""
+        update = PLACE_UPDATE if moved else "last_read_at = excluded.last_read_at"
         with self._lock, self._db:
             self._db.execute(
                 "INSERT INTO reading_positions (book_id, format, locator_type, locator_value,"
                 " zoom, scroll_ratio, last_read_at, writer, sequence, started)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-                " ON CONFLICT (book_id) DO UPDATE SET"
-                " format = excluded.format, locator_type = excluded.locator_type,"
-                " locator_value = excluded.locator_value, zoom = excluded.zoom,"
-                " scroll_ratio = excluded.scroll_ratio, last_read_at = excluded.last_read_at,"
-                " writer = excluded.writer, sequence = excluded.sequence"
-                " WHERE excluded.writer != reading_positions.writer"
-                " OR excluded.sequence > reading_positions.sequence",
+                f" ON CONFLICT (book_id) DO UPDATE SET {update}",
                 (
                     book_id,
                     position.format,
@@ -378,7 +384,7 @@ class ReaderStateStore:
                 self._db.execute("UPDATE reading_positions SET started = 1 WHERE book_id = ?", (book_id,))
 
     def save_current_position(
-        self, book_id: str, position_at: Callable[[str | None], StoredPosition]
+        self, book_id: str, position_at: Callable[[str | None], StoredPosition], moved: bool = True
     ) -> None:
         """Save to the Book that stands for this one now (see current_book_id), in one
         step with finding it, so a scan's carry-over can't land in between and leave the
@@ -386,7 +392,7 @@ class ReaderStateStore:
         Reader Tab was opened, if it is open."""
         with self._lock:
             book_id = self.current_book_id(book_id)
-            self.save_position(book_id, position_at(self.tab_joined_at(book_id)))
+            self.save_position(book_id, position_at(self.tab_joined_at(book_id)), moved)
 
     def position(self, book_id: str) -> StoredPosition | None:
         with self._lock:

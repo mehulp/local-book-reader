@@ -29,5 +29,5 @@ Phase 4 lets me read on my iPad from the Library on my Windows PC. That needs tw
 
 - Anyone who can reach the PC through my tailnet can use the reader, with no login. This is acceptable for a one-person tailnet. Sharing the PC's node with anyone else would mean adding Tailscale ACLs. Checking the `Tailscale-User-Login` header Serve adds is a possible later step.
 - The PC must be awake for the iPad to reach it. The reader doesn't stop Windows sleeping.
-- With the server reachable from two devices at once, the Reader State is shared: the last Reading Position saved wins, and so does the last Reader Tab set saved. See #45.
+- With the server reachable from two devices at once, the Reader State is shared: the last Reading Position saved wins, and so does the last Reader Tab set saved. See #45. Only moving in a Book saves its Reading Position, and a Book left open on one device moves to the other's newer place when I come back to it: the window shown or focused again, or its Reader Tab made active (#61).
 - Tests can't run Tailscale. They send the Host and Origin a Serve request would carry, and the real setup is checked by hand on the deployed app.
