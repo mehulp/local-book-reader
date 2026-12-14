@@ -1,8 +1,9 @@
 """The reader by touch on an iPad (#49): no action hidden behind hover, touch targets big
 enough to tap, a Shelf that fits portrait and landscape, a Reader Tabs strip that scrolls,
-and a Bookmarks panel that slides over the viewer in portrait. Played by Chromium with an
+a Bookmarks panel that slides over the viewer in portrait, and in portrait a top bar of two
+rows, the Reader Tabs above the Book's buttons (#63). Played by Chromium with an
 iPad's screen, touch and no hover; Safari itself is checked by hand (#53). On the PC,
-nothing changes."""
+nothing changes, but for the active tab kept in view in a strip too full to fit."""
 
 import pytest
 from playwright.sync_api import Locator, Page, expect
@@ -26,6 +27,7 @@ from tests.browser.test_duplicates import open_duplicates
 LANDSCAPE = {"width": 1180, "height": 820}
 NARROWEST = {"width": 768, "height": 1024}  # an iPad mini in portrait
 WIDEST = {"width": 1366, "height": 1024}  # a 12.9" iPad Pro in landscape
+IPAD_PRO_PORTRAIT = {"width": 1024, "height": 1366}  # a 12.9" iPad Pro in portrait
 TOUCH_TARGET = 44  # CSS pixels, Apple's minimum
 BOOK_FILES_WITH_LONG_TITLES = [
     "Fiction/The Remarkable and Exceedingly Long Adventures of Huckleberry Finn - Mark Twain.pdf",
@@ -85,6 +87,32 @@ def covers(element: Locator, other: Locator) -> bool:
     under = other.bounding_box()
     on_top = element.evaluate(f"element => element.contains(document.elementFromPoint({x}, {y}))")
     return on_top and under["x"] <= x <= under["x"] + under["width"] and under["y"] <= y <= under["y"] + under["height"]
+
+
+def shelve_long_titles(library) -> None:
+    for book_file in BOOK_FILES_WITH_LONG_TITLES:
+        library.pdf(book_file)
+
+
+def open_in_tabs(page: Page, count: int) -> None:
+    """Open the Shelf's first `count` Books by tap, each in its own Reader Tab."""
+    for opened in range(1, count + 1):
+        show_shelf(page)
+        page.locator("#books .book").nth(opened - 1).tap()
+        expect(page.locator(".reader-tab")).to_have_count(opened)
+
+
+def in_view_in_the_strip(page: Page, element: Locator) -> bool:
+    """Whether the element lies wholly within the visible part of the Reader Tabs strip."""
+    strip = page.get_by_role("tablist", name="Reader Tabs").bounding_box()
+    box = element.bounding_box()
+    return box["x"] >= strip["x"] - 1 and box["x"] + box["width"] <= strip["x"] + strip["width"] + 1
+
+
+def same_row(element: Locator, other: Locator) -> bool:
+    """Whether the two overlap from top to bottom: side by side, not one above the other."""
+    box, other_box = element.bounding_box(), other.bounding_box()
+    return box["y"] < other_box["y"] + other_box["height"] and other_box["y"] < box["y"] + box["height"]
 
 
 def test_mark_as_finished_and_delete_need_no_hover_and_are_big_enough_to_tap(ipad, library, serve):
@@ -190,14 +218,10 @@ def test_the_shelf_and_the_top_bars_fit_without_scrolling_sideways(ipad, library
 
 
 def test_more_reader_tabs_than_fit_scroll_sideways_and_close_by_tap(ipad, library, serve):
-    for book_file in BOOK_FILES_WITH_LONG_TITLES:
-        library.pdf(book_file)
+    shelve_long_titles(library)
     page = ipad()
     page.goto(serve())
-    for opened in range(1, len(BOOK_FILES_WITH_LONG_TITLES) + 1):
-        show_shelf(page)
-        page.locator("#books .book").nth(opened - 1).tap()
-        expect(page.locator(".reader-tab")).to_have_count(opened)
+    open_in_tabs(page, len(BOOK_FILES_WITH_LONG_TITLES))
 
     strip = page.get_by_role("tablist", name="Reader Tabs")
     expect(page.locator(".reader-tab")).to_have_count(len(BOOK_FILES_WITH_LONG_TITLES))
@@ -290,3 +314,117 @@ def test_a_narrow_pc_window_still_gives_the_bookmarks_panel_its_width(page: Page
     open_bookmarks_panel(page)
 
     assert viewers.bounding_box()["width"] == width - bookmarks_panel(page).bounding_box()["width"]
+
+
+@pytest.mark.parametrize("viewport", [PORTRAIT, IPAD_PRO_PORTRAIT], ids=["portrait", "ipad-pro-portrait"])
+def test_in_portrait_the_tab_strip_is_as_wide_as_the_screen_above_the_books_buttons(ipad, library, serve, viewport):
+    shelve_long_titles(library)
+    page = ipad(viewport)
+    page.goto(serve())
+    open_in_tabs(page, 4)
+
+    bar_width = page.locator(".topbar").evaluate(
+        "bar => bar.clientWidth - parseFloat(getComputedStyle(bar).paddingLeft) - parseFloat(getComputedStyle(bar).paddingRight)"
+    )
+    strip_box = page.get_by_role("tablist", name="Reader Tabs").bounding_box()
+    assert strip_box["width"] == bar_width
+    buttons = page.locator(".bar-button:visible").all()
+    assert len(buttons) == 4
+    for button in buttons:
+        assert button.bounding_box()["y"] >= strip_box["y"] + strip_box["height"], button.evaluate("e => e.outerHTML")
+        assert_tappable(button)
+
+
+def test_in_portrait_the_tabs_stay_put_between_the_shelf_and_a_book(ipad, library, serve):
+    shelve_long_titles(library)
+    page = ipad()
+    page.goto(serve())
+    open_in_tabs(page, 1)
+    tab = page.locator(".reader-tab").first
+    on_a_book = tab.bounding_box()["y"]
+
+    show_shelf(page)
+
+    assert abs(tab.bounding_box()["y"] - on_a_book) <= 1  # a border's width, not a row's
+
+
+@pytest.mark.parametrize("viewport", [PORTRAIT, LANDSCAPE], ids=["portrait", "landscape"])
+def test_the_shelf_tab_is_never_squashed(ipad, library, serve, viewport):
+    shelve_long_titles(library)
+    page = ipad(viewport)
+    page.goto(serve())
+    open_in_tabs(page, len(BOOK_FILES_WITH_LONG_TITLES))
+
+    page.get_by_role("tablist", name="Reader Tabs").evaluate("strip => { strip.scrollLeft = 0; }")
+    shelf_tab = page.get_by_role("tab", name="Shelf", exact=True)
+    assert shelf_tab.evaluate("tab => tab.scrollWidth <= tab.clientWidth"), "the Shelf tab is squashed"
+    assert shelf_tab.bounding_box()["width"] >= TOUCH_TARGET
+
+
+@pytest.mark.parametrize("viewport", [PORTRAIT, LANDSCAPE], ids=["portrait", "landscape"])
+def test_the_active_books_tab_is_scrolled_into_view(ipad, library, serve, viewport):
+    shelve_long_titles(library)
+    page = ipad(viewport)
+    page.goto(serve())
+    open_in_tabs(page, len(BOOK_FILES_WITH_LONG_TITLES))
+    tabs = page.locator(".reader-tab")
+    assert in_view_in_the_strip(page, tabs.last), "the Book just opened is off the strip"
+
+    show_shelf(page)  # the strip scrolls back to the Shelf tab, at its start
+    assert not in_view_in_the_strip(page, tabs.last)
+    page.locator("#books .book").nth(len(BOOK_FILES_WITH_LONG_TITLES) - 1).tap()  # open already
+
+    expect(tabs.last.locator('[aria-selected="true"]')).to_have_count(1)
+    assert in_view_in_the_strip(page, tabs.last), "the Book switched to is off the strip"
+
+
+def test_turning_the_ipad_keeps_the_active_tab_in_view(ipad, library, serve):
+    shelve_long_titles(library)
+    page = ipad(PORTRAIT)
+    page.goto(serve())
+    open_in_tabs(page, 4)  # they fit in portrait's full-width strip, but not beside the buttons
+    last = page.locator(".reader-tab").last
+
+    page.set_viewport_size(LANDSCAPE)
+
+    page.wait_for_function("() => innerWidth === %d" % LANDSCAPE["width"])
+    expect(last).to_be_visible()
+    page.wait_for_timeout(200)  # the resize is handled a frame later
+    assert in_view_in_the_strip(page, last), "turned, the active tab is off the strip"
+
+
+@pytest.mark.parametrize("viewport", [LANDSCAPE, WIDEST], ids=["landscape", "widest"])
+def test_in_landscape_the_top_bar_stays_one_row(ipad, library, serve, viewport):
+    shelve_long_titles(library)
+    page = ipad(viewport)
+    page.goto(serve())
+    open_in_tabs(page, 2)
+
+    strip = page.get_by_role("tablist", name="Reader Tabs")
+    for button in page.locator(".bar-button:visible").all():
+        assert same_row(button, strip), button.evaluate("e => e.outerHTML")
+
+
+def test_a_narrow_pc_window_keeps_one_row(page: Page, library, serve):
+    library.pdf("Fiction/Kim.pdf", pages=3)
+    page.set_viewport_size(PORTRAIT)  # as narrow as an iPad in portrait, but with a mouse
+    page.goto(serve())
+    open_book(page, "Kim")
+
+    strip = page.get_by_role("tablist", name="Reader Tabs")
+    for button in page.locator(".bar-button:visible").all():
+        assert same_row(button, strip), button.evaluate("e => e.outerHTML")
+
+
+def test_in_portrait_the_dictionary_opens_clear_of_the_tabs(ipad, library, serve):
+    shelve_long_titles(library)
+    page = ipad()
+    page.goto(serve())
+    open_in_tabs(page, 2)
+
+    page.get_by_role("button", name="Dictionary", exact=True).tap()
+
+    popover = page.get_by_role("dialog", name="Dictionary")
+    expect(popover).to_be_visible()
+    strip = page.get_by_role("tablist", name="Reader Tabs").bounding_box()
+    assert popover.bounding_box()["y"] >= strip["y"] + strip["height"]

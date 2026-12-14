@@ -526,6 +526,17 @@ main { flex: 1; min-height: 0; position: relative; }
     min-width: 44px;
   }
   .carry-over { display: flex; align-items: center; gap: 8px; min-height: 44px; } /* the whole label ticks the box */
+  /* Its 44 px minimum stands in for its text's width, so it would shrink under the next
+     tab: the strip scrolls instead (#63). */
+  .shelf-tab { flex-shrink: 0; }
+}
+
+/* By touch in portrait, whatever the width (an iPad, a Split View): two rows, so the
+   Book's buttons leave the Reader Tabs the full width (#63). The tabs stay on top, where
+   they are on the Shelf too, so they never move when a Book's buttons come and go. */
+@media (pointer: coarse) and (orientation: portrait) {
+  .topbar { flex-wrap: wrap; justify-content: flex-end; row-gap: 6px; }
+  .tabs { flex-basis: 100%; }
 }
 
 /* Too narrow by touch to give the Bookmarks panel its width (an iPad in portrait): it
