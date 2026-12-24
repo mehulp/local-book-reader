@@ -1,6 +1,7 @@
 // The Shelf as a list (#26): one table row per Book, with a small Cover, Title, Author,
-// Categories and page count. Clicking the Title, Author or Pages heading sorts by it, and
-// clicking it again reverses the order; until then the rows keep the Shelf's usual order.
+// Categories, page count and Date modified. Clicking the Title, Author, Pages or Modified
+// heading sorts by it, and clicking it again reverses the order; until then the rows keep
+// the Shelf's usual order. Modified starts with the newest.
 // The sort lives only as long as the page: each launch starts in the usual order. Books
 // that arrive during a Scan take their place in the current sort.
 
@@ -10,13 +11,17 @@ const COMPARE = {
   title: (a, b) => compareText(a.title, b.title),
   author: (a, b) => compareText(a.author, b.author),
   pages: (a, b) => a.page_count - b.page_count,
+  modified: (a, b) => a.modified_at.localeCompare(b.modified_at), // one format, so it sorts as text
 };
+// Sorts that start descending, when first chosen.
+const STARTS_DESCENDING = new Set(["modified"]);
 // Rows with nothing to sort by (no Author; a page count not known, or unreadable) go
 // last whichever way the column is sorted.
 const UNSORTABLE = {
   title: () => false,
   author: (book) => !book.author,
   pages: (book) => book.page_count == null || book.unreadable,
+  modified: () => false,
 };
 
 // Shown beside the heading; aria-sort says the same to assistive technology, so the arrow
@@ -31,7 +36,7 @@ export function createShelfList({ table, onOpen, onDelete, onToggleFinished }) {
   for (const heading of table.querySelectorAll("th[data-sort]")) {
     heading.querySelector("button").addEventListener("click", () => {
       const key = heading.dataset.sort;
-      sort = { key, descending: sort?.key === key && !sort.descending };
+      sort = { key, descending: sort?.key === key ? !sort.descending : STARTS_DESCENDING.has(key) };
       draw();
     });
   }
@@ -89,12 +94,18 @@ export function createShelfList({ table, onOpen, onDelete, onToggleFinished }) {
       cell(book.author ?? ""),
       cell(categoriesText(book)),
       cell(pagesText(book, { bare: true }) ?? "", "list-pages"),
+      cell(modifiedText(book), "list-modified"),
       actions,
     );
     return tr;
   }
 
   return { render };
+}
+
+// The day, in the reader's own language and calendar; the time would only be noise.
+function modifiedText(book) {
+  return new Date(book.modified_at).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 }
 
 function cell(content, className) {
