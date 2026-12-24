@@ -1,5 +1,6 @@
 import os
 import sqlite3
+from datetime import UTC, datetime
 
 from reader.config import Config
 from tests.library import SampleLibrary
@@ -127,3 +128,14 @@ def test_large_files_are_identified_by_their_size_and_sampled_content(library, s
 
     # a, b and d share a Book ID (d differs only where nothing is sampled); c and e don't.
     assert sorted(shelf(start_app())) == ["a", "c", "e"]
+
+
+def test_a_book_says_when_its_latest_file_was_last_written(library, start_app):
+    library.pdf("Fiction/Kim.pdf")
+    library.copy("Fiction/Kim.pdf", "Non-fiction/Kim.pdf")  # the same Book, in another folder
+    library.dated("Fiction/Kim.pdf", datetime(2021, 3, 1, 8, 30, tzinfo=UTC))
+    library.dated("Non-fiction/Kim.pdf", datetime(2023, 7, 9, 18, 0, tzinfo=UTC))
+
+    client = start_app()
+
+    assert shelf(client)["Kim"]["modified_at"] == "2023-07-09T18:00:00.000+00:00"

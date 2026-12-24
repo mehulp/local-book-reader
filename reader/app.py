@@ -551,4 +551,5 @@ def shelf_entry(book: StoredBook) -> dict:
         "content_url": f"/api/books/{book.book_id}/content",
         "position_url": f"/api/books/{book.book_id}/position",
         "reading_status": book.reading_status,
+        "modified_at": positions.timestamp(datetime.fromtimestamp(book.modified_ns / 1e9, UTC)),
     }

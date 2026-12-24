@@ -143,6 +143,7 @@ class StoredBook:
     unreadable: bool
     started: bool  # its Reading Position says it has really been read (see StoredPosition)
     finished: bool  # it carries a Finished mark
+    modified_ns: int  # when its latest Book File was last written (Date modified)
 
     @property
     def reading_status(self) -> ReadingStatus:
@@ -333,7 +334,7 @@ class ReaderStateStore:
     def _books_with_files(self, where: str, parameters: tuple = ()) -> list[StoredBook]:
         with self._lock:
             rows = self._db.execute(
-                "SELECT f.book_id, f.rel_path, f.category, b.inspected, b.page_count, b.unreadable,"
+                "SELECT f.book_id, f.rel_path, f.category, f.mtime_ns, b.inspected, b.page_count, b.unreadable,"
                 " coalesce(p.started, 0), coalesce(m.state = 'finished', 0)"
                 " FROM book_files f JOIN books b USING (book_id)"
                 " LEFT JOIN reading_positions p USING (book_id)"
@@ -343,10 +344,12 @@ class ReaderStateStore:
                 parameters,
             ).fetchall()
         grouped: dict[str, tuple[list[str], set[str], tuple]] = {}
-        for book_id, rel_path, category, *details in rows:
+        modified: dict[str, int] = {}
+        for book_id, rel_path, category, mtime_ns, *details in rows:
             paths, categories, _ = grouped.setdefault(book_id, ([], set(), tuple(details)))
             paths.append(rel_path)
             categories.add(category)
+            modified[book_id] = max(modified.get(book_id, mtime_ns), mtime_ns)
         return [
             StoredBook(
                 book_id=book_id,
@@ -357,6 +360,7 @@ class ReaderStateStore:
                 unreadable=bool(unreadable),
                 started=bool(started),
                 finished=bool(finished),
+                modified_ns=modified[book_id],
             )
             for book_id, (paths, categories, (inspected, page_count, unreadable, started, finished)) in grouped.items()
         ]

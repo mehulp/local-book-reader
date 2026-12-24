@@ -2,6 +2,8 @@
 
 import re
 
+from datetime import UTC, datetime
+
 from playwright.sync_api import Page, expect
 
 from tests.browser.reader_ui import book_titled, continue_card, continue_reading, reader_tab, save_reading_position
@@ -48,13 +50,44 @@ def test_the_cards_are_the_default_and_the_list_shows_every_book_with_its_detail
     expect(page.locator("#books")).to_be_hidden()
     expect(body_rows(page)).to_have_count(5)
     expect(shelf_table(page).get_by_role("columnheader")).to_have_text(
-        ["Cover", "Title", "Author", "Category", "Pages", ""]
+        ["Cover", "Title", "Author", "Category", "Pages", "Modified", ""]
     )
     assert column(page, "Title") == ["Kim", "Locked", "Loose Book", "Sapiens", "Shogun"]  # the Shelf's usual order
     assert column(page, "Author") == ["Rudyard Kipling", "Somebody", "", "Yuval Noah Harari", "James Clavell"]
     assert column(page, "Category") == ["Fiction", "Fiction", "Uncategorized", "Classics · Non-fiction", "Fiction"]
     assert column(page, "Pages") == ["3", "Can't be opened", "7", "5", "12"]
     expect(body_rows(page).first.locator("img.list-cover")).to_have_attribute("loading", "lazy")
+
+
+def test_the_list_shows_when_each_book_was_last_modified_and_sorts_newest_first_by_it(
+    page: Page, library, serve
+):
+    build(library)
+    for rel_path, year in [
+        ("Fiction/Kim - Rudyard Kipling.pdf", 2021),
+        ("Fiction/Shogun - James Clavell.pdf", 2024),
+        ("Non-fiction/Sapiens - Yuval Noah Harari.pdf", 2019),
+        ("Classics/Sapiens - Yuval Noah Harari.pdf", 2019),
+        ("Loose Book.pdf", 2023),
+        ("Fiction/Locked - Somebody.pdf", 2022),
+    ]:
+        library.dated(rel_path, datetime(year, 6, 15, 12, tzinfo=UTC))
+    page.goto(serve())
+    switch_to(page, "List")
+    expect(body_rows(page)).to_have_count(5)
+    assert [text[-4:] for text in column(page, "Modified")] == ["2021", "2022", "2023", "2019", "2024"]
+
+    sort_by(page, "Modified")
+    assert column(page, "Title") == ["Shogun", "Loose Book", "Locked", "Kim", "Sapiens"]  # newest first
+    expect(sort_state(page, "Modified")).to_have_attribute("aria-sort", "descending")
+
+    sort_by(page, "Modified")
+    assert column(page, "Title") == ["Sapiens", "Kim", "Locked", "Loose Book", "Shogun"]
+    expect(sort_state(page, "Modified")).to_have_attribute("aria-sort", "ascending")
+
+    sort_by(page, "Title")  # another column starts the way it always did
+    expect(sort_state(page, "Modified")).to_have_attribute("aria-sort", "none")
+    assert column(page, "Title") == ["Kim", "Locked", "Loose Book", "Sapiens", "Shogun"]
 
 
 def test_a_book_opens_from_the_list(page: Page, library, serve):
@@ -175,6 +208,7 @@ def test_the_keyboard_reaches_each_row_and_enter_opens_its_book(page: Page, libr
     switch_to(page, "List")
     sort_by(page, "Pages")  # focus is now on the Pages heading
 
+    page.keyboard.press("Tab")  # the Modified heading
     page.keyboard.press("Tab")  # past the last heading, to the first row's Title
     expect(shelf_table(page).get_by_role("button", name="Kim", exact=True)).to_be_focused()
     page.keyboard.press("Tab")  # its Finished toggle (#35)
