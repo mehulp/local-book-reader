@@ -321,6 +321,22 @@ main { flex: 1; min-height: 0; position: relative; }
   font-size: 14px;
 }
 .move-notice[hidden] { display: none; }
+.scan-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 14px;
+}
+.scan-notice[hidden] { display: none; }
+.scan-notice-body { flex: 1; min-width: 0; }
+.scan-notice-heading { margin: 0; font-weight: 600; }
+.scan-notice-books { margin: 4px 0 0; padding-left: 18px; max-height: 8em; overflow-y: auto; }
+.scan-notice-books[hidden] { display: none; }
 .link-button { font: inherit; border: 0; background: none; color: var(--accent); cursor: pointer; padding: 0 4px; }
 
 .move-dialog, .bookmark-dialog { max-width: 40rem; border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px; }

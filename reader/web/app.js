@@ -1,5 +1,6 @@
 import { watchScans } from "./library-scans.js";
 import { savesSettled } from "./reading-position.js";
+import { createScanNotice } from "./scan-notice.js";
 import { libraryAvailable, reopenWhenBack, watchServer } from "./server-watch.js";
 import { createReaderTabs, fetchTabSet } from "./reader-tabs.js";
 import { createMoves } from "./moves.js";
@@ -35,10 +36,18 @@ let categoryLoads = 0; // Category list loads so far; only the latest is shown
 let searchTimer = null;
 const SEARCH_PAUSE_MS = 200; // typing settles this long before the Shelf is asked again
 
+const scanNotice = createScanNotice({
+  element: document.getElementById("scan-notice"),
+  heading: document.getElementById("scan-notice-heading"),
+  list: document.getElementById("scan-notice-books"),
+  closeButton: document.getElementById("scan-notice-close"),
+});
+
 const scans = watchScans({
   button: document.getElementById("rescan"),
   indicator: document.getElementById("scan-status"),
   onShelfChanged: reloadShelf,
+  onRescanned: (titles) => scanNotice.show(titles),
 });
 
 const readerTabs = createReaderTabs({

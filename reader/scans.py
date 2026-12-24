@@ -31,6 +31,11 @@ class Progress:
         self._stage: str | None = None
         self._done = 0
         self._total: int | None = None
+        self.added_titles: list[str] = []  # the Books this scan added to the Reader State (#65)
+
+    def added(self, titles: list[str]) -> None:
+        with self._lock:
+            self.added_titles = titles
 
     def begin(self, stage: str, total: int | None = None) -> None:
         self._raise_if_stopping()
@@ -65,6 +70,8 @@ class Scans:
         self._thread: threading.Thread | None = None
         self._progress: Progress | None = None
         self._shelf_version = 0
+        self._finished = 0  # scans finished, and with them the last one's report (#65)
+        self._added: list[str] = []
         self._paused = False  # Book Files are being moved (reader.moves)
 
     def start(self) -> bool:
@@ -83,11 +90,15 @@ class Scans:
         number that changes whenever a scan may have changed what the Shelf shows."""
         with self._lock:
             progress, shelf_version = self._progress, self._shelf_version
+            last_scan = {"id": self._finished, "added": list(self._added)}
         idle = {"stage": None, "done": 0, "total": None}
         return {
             "running": progress is not None,
             **(progress.snapshot() if progress else idle),
             "shelf_version": shelf_version,
+            # The Books the latest finished scan added, by Title, numbered so a viewer can
+            # tell a scan it hasn't heard of from one it has.
+            "last_scan": last_scan,
         }
 
     @contextmanager
@@ -117,8 +128,10 @@ class Scans:
             thread.join(STOP_WAIT)
 
     def _run(self, progress: Progress) -> None:
+        completed = False
         try:
             self._scan(progress)
+            completed = True
         except ScanStopped:
             log.info("Scan stopped: the app is shutting down")
         except Exception:
@@ -130,6 +143,9 @@ class Scans:
             with self._lock:
                 self._progress = None
                 self._shelf_version += 1
+                if completed:  # one that stopped or failed reports nothing: the Shelf still shows its Books
+                    self._finished += 1
+                    self._added = progress.added_titles
 
     def _shelf_changed(self) -> None:
         with self._lock:

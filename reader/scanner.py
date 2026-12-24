@@ -41,6 +41,7 @@ from reader.inspection import UnreadablePdf, inspect_pdf
 from reader.positions import timestamp
 from reader.scans import Progress
 from reader.store import BookFileRecord, ReaderStateStore, StoredBook, path_key
+from reader.titles import book_name
 
 UNCATEGORIZED = "Uncategorized"
 READ_FOLDER_NAME = "read"  # casefolded: a folder named Read, in any case, at any depth
@@ -90,12 +91,14 @@ def scan(
     if unsettled:
         log.info("Left %d files still being written for the next scan", unsettled)
 
-    store.replace_book_files(
+    added = store.replace_book_files(
         records,
         carry_overs({rel_path: record.book_id for rel_path, record in before.items()}, records),
         seed_finished={record.book_id for record in records if in_read_folder(record.rel_path)},
         now=timestamp(clock()),
     )
+    first_path = {record.book_id: record.rel_path for record in reversed(records)}
+    progress.added(sorted((book_name(first_path[book]).title for book in added), key=str.casefold))
     progress.shelf_changed()
     _inspect_new_books(config, store, covers, progress, checked)
 
