@@ -245,9 +245,12 @@ class ReaderStateStore:
         carry_overs: Sequence[tuple[str, str]],
         seed_finished: Collection[str],
         now: str,
-    ) -> None:
+    ) -> list[str]:
         """Record exactly these Book Files as what is on disk now. Books are never
         deleted: a Book that loses all its files stays known.
+
+        Gives back the Book IDs this added: Books not known before, other than a new Book
+        that took over an old one in a carry-over (a file replaced in place).
 
         For each (old, new) pair in `carry_overs`, the new Book gets a copy of the old
         one's Reading Position, Finished mark and Bookmarks, and takes over its Reader Tab,
@@ -257,6 +260,9 @@ class ReaderStateStore:
         _seed_finished), after the carry-overs, so a mark just carried over counts as its
         own. All in one step, so the Shelf never shows such a Book without its mark."""
         with self._lock, self._db:
+            known = {book_id for (book_id,) in self._db.execute("SELECT book_id FROM books")}
+            took_over = {new for _, new in carry_overs}
+            added = list(dict.fromkeys(f.book_id for f in files if f.book_id not in known | took_over))
             self._db.execute("DELETE FROM book_files")
             self._db.executemany(
                 "INSERT OR IGNORE INTO books (book_id, format) VALUES (?, 'pdf')",
@@ -297,6 +303,7 @@ class ReaderStateStore:
                     (new, old, old),
                 )
             self._seed_finished(seed_finished, now)
+        return added
 
     def _seed_finished(self, book_ids: Collection[str], now: str) -> None:
         """Mark these Books (each with a Book File in a Read Folder) Finished, as seeded,

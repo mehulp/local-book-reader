@@ -1,19 +1,23 @@
 // The Library's scans as the Shelf shows them: a line of progress while one runs, and a
 // Rescan button. Whenever a scan may have changed what the Shelf shows, onShelfChanged
-// is called so the Shelf can load again.
+// is called so the Shelf can load again. When a scan the reader asked for (a Rescan)
+// finishes, onRescanned(titles) is called with the Titles of the Books it added (#65).
 
 const POLL_MS = 500;
 
-export function watchScans({ button, indicator, onShelfChanged }) {
+export function watchScans({ button, indicator, onShelfChanged, onRescanned = () => {} }) {
   let shelfVersion = null; // as of the last status seen
   let missedBaseline = false; // the first status couldn't be had: the Shelf may be behind
   let running = null; // null until a status says
   let pollPending = false;
   let sent = 0; // status requests so far
   let shown = 0; // the latest one shown: an older answer arriving late is ignored
+  let handledScan = null; // the latest finished scan heard of; null until a status says
+  let asked = false; // a Rescan was asked for, and its result isn't shown yet
 
   button.addEventListener("click", () => {
     button.disabled = true;
+    asked = true;
     update("/api/rescan", { method: "POST" });
   });
 
@@ -34,6 +38,9 @@ export function watchScans({ button, indicator, onShelfChanged }) {
     }
     if (request < shown) return;
     shown = request;
+    // Nothing started and nothing runs (the Library's files are being moved, say): there
+    // is no result to wait for.
+    if (options && status && !status.started && !status.running) asked = false;
     if (status) show(status);
     else unanswered();
   }
@@ -45,6 +52,15 @@ export function watchScans({ button, indicator, onShelfChanged }) {
     const changed = shelfVersion === null ? missedBaseline : status.shelf_version !== shelfVersion;
     shelfVersion = status.shelf_version;
     if (changed) onShelfChanged();
+    const last = status.last_scan;
+    if (handledScan === null) handledScan = last.id; // what was there before is not news
+    else if (last.id > handledScan) {
+      handledScan = last.id;
+      if (asked) {
+        asked = false;
+        onRescanned(last.added);
+      }
+    }
     if (running) pollSoon();
   }
 
