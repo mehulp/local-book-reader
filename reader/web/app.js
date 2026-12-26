@@ -59,7 +59,10 @@ const bookMode = createBookMode({
 
 const readerTabs = createReaderTabs({
   bookMode,
-  onModeChanged: (inBookMode) => bookModeButton.setAttribute("aria-pressed", String(inBookMode)),
+  onModeChanged: (inBookMode) => {
+    bookModeButton.setAttribute("aria-pressed", String(inBookMode));
+    if (!inBookMode) bookMode.leaveFullScreen();
+  },
   tabList: document.getElementById("tabs"),
   shelfTab: document.getElementById("shelf-tab"),
   shelfSection,

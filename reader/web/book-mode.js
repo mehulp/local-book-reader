@@ -272,7 +272,7 @@ export function createBookMode({ element, onLeave }) {
       "pointerdown",
       (event) => {
         if (!spreads || press || !event.isPrimary || event.button !== 0) return;
-        if (controls.claims(event)) return;
+        if (controls.isNotForThePage(event)) return;
         element.setPointerCapture(event.pointerId);
         const point = fromSpine(event);
         press = { id: event.pointerId, start: point, last: point, time: event.timeStamp, speed: 0, way: 0, grip: null };
@@ -305,7 +305,7 @@ export function createBookMode({ element, onLeave }) {
       press = null;
       const taken = event.type === "pointercancel";
       if (!way) {
-        if (taken || controls.takesTap(event)) return;
+        if (taken || controls.bringsBackOnTap(event)) return;
         // The right of the open pages goes on; with one page, its right two thirds.
         const onFrom = spreads.two ? 0 : size.w / 3;
         turn(start.x > onFrom ? 1 : -1, { cornerY: cornerFor(start) });
@@ -365,5 +365,5 @@ export function createBookMode({ element, onLeave }) {
     return viewport.width / viewport.height;
   }
 
-  return { open, close, goToPage, unlockSound: sound.unlock };
+  return { open, close, goToPage, unlockSound: sound.unlock, leaveFullScreen: controls.leaveFullScreen };
 }

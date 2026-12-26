@@ -260,6 +260,7 @@ main { flex: 1; min-height: 0; position: relative; }
    controls (book-controls.js). Neither leaves the flow, so the viewer isn't resized. */
 .book-mode-open .topbar, .book-mode-open .bookmarks-panel { z-index: 2; }
 .book-mode-open .topbar { position: relative; }
+body.book-mode-open { background: #33302c; } /* what shows where the resting bar was */
 .book-mode-open .topbar, .book-controls { transition: opacity 0.3s; }
 .book-resting .topbar:not(:has(:focus-visible)),
 .book-resting .book-controls:not(:has(:focus-visible)) { opacity: 0; pointer-events: none; }
@@ -469,7 +470,7 @@ main { flex: 1; min-height: 0; position: relative; }
 
 /* Bookmarks (#38): a panel beside the viewer, in our page, not in PDF.js. The viewers
    give up its width only while it is open. */
-.bookmarks-open #viewers { right: 300px; }
+.bookmarks-open #viewers, .bookmarks-open .book-mode { right: 300px; }
 .bookmarks-panel {
   position: absolute;
   top: 0;
@@ -611,6 +612,6 @@ main { flex: 1; min-height: 0; position: relative; }
 /* Too narrow by touch to give the Bookmarks panel its width (an iPad in portrait): it
    slides over the viewer instead, which keeps its width. A narrow PC window still squeezes. */
 @media (max-width: 999px) and (pointer: coarse) {
-  .bookmarks-open #viewers { right: 0; }
+  .bookmarks-open #viewers, .bookmarks-open .book-mode { right: 0; }
   .bookmarks-panel { z-index: 2; max-width: 85vw; box-shadow: -4px 0 16px rgb(0 0 0 / 0.15); }
 }

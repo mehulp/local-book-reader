@@ -4,7 +4,19 @@ and it offers a layout choice, full screen and the Dictionary box."""
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.browser.reader_ui import book_mode, book_mode_button, dictionary_popover, enter_book_mode, shows, spread
+from tests.browser.reader_ui import (
+    book_mode,
+    book_mode_button,
+    bookmarks_panel,
+    dictionary_popover,
+    enter_book_mode,
+    open_book,
+    open_bookmarks_panel,
+    reader_tab,
+    show_shelf,
+    shows,
+    spread,
+)
 from tests.browser.test_book_mode import WIDE, open_at
 from tests.dictionary import SampleDictionary, Sense
 
@@ -161,6 +173,7 @@ def test_a_typed_word_is_looked_up_and_typing_it_turns_no_pages(page: Page, libr
     page.keyboard.press("Escape")  # closes the Dictionary, not Book Mode
     expect(dictionary_popover(page)).to_be_hidden()
     expect(book_mode(page)).to_be_visible()
+    page.mouse.move(400, 400)  # off the Dictionary button, where the mouse was
     faded(page)
     page.keyboard.press("Escape")
     expect(book_mode(page)).to_be_hidden()
@@ -185,3 +198,83 @@ def test_the_controls_stay_while_the_dictionary_is_open(page: Page, library, ser
     page.wait_for_timeout(4500)
 
     showing(page)
+
+
+def test_the_bookmarks_panel_leaves_both_pages_in_view(page: Page, library, serve):
+    read(page, library, serve)
+
+    open_bookmarks_panel(page)
+
+    shows(page, "Pages 4–5 of 12")
+    panel = bookmarks_panel(page).bounding_box()
+    layer = book_mode(page).bounding_box()
+    assert layer["x"] + layer["width"] <= panel["x"] + 1
+
+
+def test_closing_the_dictionary_by_clicking_into_a_note_leaves_the_typing_there(page: Page, library, serve):
+    read(page, library, serve)
+    before = spread(page).get_attribute("aria-label")
+    open_bookmarks_panel(page)
+    page.get_by_role("button", name="Bookmark this page").click()
+    note = bookmarks_panel(page).get_by_role("textbox", name="Note")
+    page.get_by_role("button", name="Dictionary", exact=True).click()
+    expect(dictionary_popover(page)).to_be_visible()
+
+    note.click()
+    expect(dictionary_popover(page)).to_be_hidden()
+    page.wait_for_timeout(200)  # the popover's toggle event comes after
+    page.keyboard.type("a b")
+
+    expect(note).to_have_value("a b")
+    expect(spread(page)).to_have_accessible_name(before)
+
+
+def test_using_a_control_by_touch_starts_the_wait_again(ipad, library, serve):
+    page = ipad(viewport=WIDE)
+    open_at(page, library, serve, 4)
+    enter_book_mode(page)
+
+    page.wait_for_timeout(2000)
+    layout_button(page, "One").tap()
+    page.wait_for_timeout(2000)  # past the first wait, within the second
+
+    showing(page)
+
+
+def test_the_controls_stay_under_a_mouse_that_rests_on_them(page: Page, library, serve):
+    read(page, library, serve)
+    layout_button(page, "Two").hover()
+
+    page.wait_for_timeout(4500)
+
+    showing(page)
+
+
+def test_a_press_between_the_controls_turns_no_page(page: Page, library, serve):
+    read(page, library, serve)
+    before = spread(page).get_attribute("aria-label")
+    one, two = layout_button(page, "One").bounding_box(), layout_button(page, "Two").bounding_box()
+
+    page.mouse.click((one["x"] + one["width"] + two["x"]) / 2, one["y"] + one["height"] / 2)
+
+    page.wait_for_timeout(700)
+    expect(spread(page)).to_have_accessible_name(before)
+
+
+def test_full_screen_lasts_across_book_mode_tabs_and_ends_on_the_shelf(page: Page, library, serve):
+    library.pdf("Fiction/Emma.pdf", pages=5)
+    read(page, library, serve)
+    show_shelf(page)
+    open_book(page, "Emma")
+    enter_book_mode(page)
+    full_screen_button(page).click()
+    expect(full_screen_button(page)).to_have_attribute("aria-pressed", "true")
+
+    page.mouse.move(400, 400)
+    reader_tab(page, "Kim").click()
+    expect(spread(page)).to_have_accessible_name("Pages 4–5 of 12")
+    assert page.evaluate("() => document.fullscreenElement !== null")
+
+    page.mouse.move(500, 400)
+    page.get_by_role("tab", name="Shelf", exact=True).click()
+    page.wait_for_function("() => document.fullscreenElement === null")

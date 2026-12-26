@@ -6,7 +6,7 @@ I want to read a Book as I would a physical one: pages that curl as they turn, t
 
 ## Decision
 
-- **A layer, not a second reader.** Book Mode covers the Reader Tab's viewer, which stays loaded and keeps its size underneath. Document Mode is that viewer, unchanged.
+- **A layer, not a second reader.** Book Mode covers the window, the Reader Tab's viewer included; the top bar lies over it and rests with its controls. The viewer stays loaded and keeps its size underneath. Document Mode is that viewer, unchanged.
 - **One copy of the PDF.** Book Mode draws its pages from the document the viewer already has open, so nothing is fetched or parsed twice.
 - **The viewer stays the source of the Reading Position.** After a turn, Book Mode tells the viewer's existing position keeper the lowest-numbered page showing: the keeper scrolls the viewer there and saves that page (ADR 0005). It saves the page turned to, not what the viewer then measures, because near the end of a Book a small zoom can't scroll to it. No new position data, API or database column. When the viewer moves for another reason (a Bookmark, a catch-up from another device), Book Mode follows it.
 - **Our own curl, in WebGL:** a grid bent round a cylinder, with shadows. No new dependency.

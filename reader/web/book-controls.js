@@ -19,7 +19,7 @@ export function createBookControls({ element, sound, onLayoutChange }) {
   let listening = null; // while shown
   let timer = null;
   let tapped = false; // a tap that brings the controls back is on its way to being a click
-  let filled = false; // full screen was asked for here, so leaving Book Mode ends it
+  let askedForFullScreen = false; // asked for here, so leaving Book Mode ends it
 
   // Keys stay the page's after a control is clicked.
   bar.addEventListener("mousedown", (event) => event.preventDefault());
@@ -48,15 +48,19 @@ export function createBookControls({ element, sound, onLayoutChange }) {
 
   fullScreenButton.hidden = !document.fullscreenEnabled;
   fullScreenButton.addEventListener("click", () => {
-    if (document.fullscreenElement) return void leaveFullScreen();
-    filled = true;
+    if (document.fullscreenElement) {
+      askedForFullScreen = false;
+      return void document.exitFullscreen().catch(() => {});
+    }
+    askedForFullScreen = true;
     // The whole page, so the Dictionary and dialogs come too.
     document.documentElement.requestFullscreen().catch((error) => console.warn("Couldn't fill the screen", error));
   });
   document.addEventListener("fullscreenchange", () => press(fullScreenButton, Boolean(document.fullscreenElement)));
 
   function leaveFullScreen() {
-    filled = false;
+    if (!askedForFullScreen) return;
+    askedForFullScreen = false;
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   }
 
@@ -70,12 +74,18 @@ export function createBookControls({ element, sound, onLayoutChange }) {
   }
 
   function rest() {
-    // Not while the Dictionary or a dialog is open.
-    if (document.querySelector("dialog[open], :popover-open")) wake();
+    // Not while the Dictionary or a dialog is open, nor under a resting mouse, whose next
+    // click would fall through to the page. The Book Mode button is excepted: the mouse is
+    // still on it just after entering.
+    const hovered =
+      matchMedia("(hover: hover)").matches &&
+      document.querySelector(".book-controls:hover, .topbar button:hover:not(.book-mode-toggle)");
+    if (hovered || document.querySelector("dialog[open], :popover-open")) wake();
     else document.body.classList.add("book-resting");
   }
 
-  const bringsBack = (event) => resting() && event.pointerType === "touch" && event.clientY < TOP_EDGE;
+  // By touch or a pen: a mouse has already brought them back by moving.
+  const bringsBack = (event) => resting() && event.pointerType !== "mouse" && event.clientY < TOP_EDGE;
 
   return {
     layout: () => layout,
@@ -99,30 +109,44 @@ export function createBookControls({ element, sound, onLayoutChange }) {
         },
         until,
       );
+      // Using a control starts the wait again.
+      document.addEventListener(
+        "pointerdown",
+        (event) => !resting() && event.target.closest(".topbar, .book-controls, [popover]") && wake(),
+        { ...until, capture: true },
+      );
       // Closing the Dictionary hands focus back to its button, which would hold the top
-      // bar in view: the keys are the page's again.
+      // bar in view: the keys are the page's again. Focus moved elsewhere is left there.
       document.addEventListener(
         "toggle",
-        (event) => event.newState === "closed" && element.focus({ preventScroll: true }),
+        (event) => {
+          if (event.newState !== "closed" || !event.target.matches("[popover]")) return;
+          const focused = document.activeElement;
+          if (focused === document.body || focused.matches("[popovertarget]")) element.focus({ preventScroll: true });
+        },
         { ...until, capture: true }, // a popover's toggle doesn't bubble
       );
       wake();
     },
 
-    // Book Mode closed.
+    // Book Mode closed, perhaps only for another tab.
     hide() {
       listening?.abort();
       clearTimeout(timer);
       document.body.classList.remove("book-mode-open", "book-resting");
-      if (filled) leaveFullScreen();
     },
 
-    // Whether a press on Book Mode is meant for something else than the page: a control, or
-    // closing the Dictionary.
-    claims: (event) => Boolean(event.target.closest("button") || document.querySelector(":popover-open")),
+    // The reader is no longer in Book Mode.
+    leaveFullScreen,
 
-    // Whether a tap that would turn a page brings the controls back instead.
-    takesTap(event) {
+    // Whether a press on Book Mode is meant for something else than the page: the controls
+    // and the gaps between them, or closing the Dictionary.
+    isNotForThePage: (event) =>
+      Boolean(event.target.closest(".book-controls") || document.querySelector(":popover-open")),
+
+    // Whether a tap that would turn a page brings the controls back instead. It does so once
+    // it has become a click (see show).
+    bringsBackOnTap(event) {
       tapped = bringsBack(event);
       return tapped;
     },
