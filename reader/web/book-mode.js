@@ -5,6 +5,7 @@
 
 import { createCurl } from "./curl.js";
 import { createPageBitmaps, viewportOf } from "./page-bitmaps.js";
+import { createPageSound } from "./page-sound.js";
 import { createSpreads } from "./spread.js";
 import { createTurner } from "./turner.js";
 
@@ -21,6 +22,13 @@ const TURN_KEYS = { ArrowRight: 1, ArrowLeft: -1, PageDown: 1, PageUp: -1, " ": 
 // `onLeave()` is the reader asking for Document Mode.
 export function createBookMode({ element, onLeave }) {
   const canvas = element.querySelector("canvas");
+  const soundButton = element.querySelector(".book-sound");
+  const sound = createPageSound({ onReady: () => (element.dataset.sound = "ready") });
+  soundButton.setAttribute("aria-pressed", String(sound.isOn()));
+  soundButton.addEventListener("click", () => {
+    sound.setOn(!sound.isOn());
+    soundButton.setAttribute("aria-pressed", String(sound.isOn()));
+  });
   let sessions = 0; // openings and closings so far; an earlier one still on its way is dropped
   let view = null; // while open: { moved, goToPage, close }
   let jump = null; // a page asked for while opening
@@ -77,6 +85,7 @@ export function createBookMode({ element, onLeave }) {
       landed(by) {
         goTo(spreads.indexOf(page) + by);
       },
+      landing: sound.landing,
     });
 
     function layOut() {
@@ -246,6 +255,10 @@ export function createBookMode({ element, onLeave }) {
 
     // A press that stays put is a click; one that moves takes hold of a page.
     let press = null; // { id, start, last, time, speed, way, grip }
+    // Audio may only start from a gesture: these count as one, on iPad Safari too.
+    for (const gesture of ["pointerup", "keydown", "click"]) {
+      window.addEventListener(gesture, sound.unlock, { signal: listening.signal, capture: true });
+    }
     const fromSpine = (event) => {
       const box = element.getBoundingClientRect();
       return { x: event.clientX - box.left - size.origin.x, y: event.clientY - box.top - size.origin.y };
@@ -256,6 +269,7 @@ export function createBookMode({ element, onLeave }) {
       "pointerdown",
       (event) => {
         if (!spreads || press || !event.isPrimary || event.button !== 0) return;
+        if (event.target.closest("button")) return; // a control, not the page
         element.setPointerCapture(event.pointerId);
         const point = fromSpine(event);
         press = { id: event.pointerId, start: point, last: point, time: event.timeStamp, speed: 0, way: 0, grip: null };
@@ -343,5 +357,5 @@ export function createBookMode({ element, onLeave }) {
     return viewport.width / viewport.height;
   }
 
-  return { open, close, goToPage };
+  return { open, close, goToPage, unlockSound: sound.unlock };
 }

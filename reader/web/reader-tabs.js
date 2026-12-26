@@ -226,6 +226,7 @@ export function createReaderTabs({
     active.inBookMode = !active.inBookMode;
     active.passageKeeper?.forget(); // a change of mode ends a quote
     onModeChanged(active.inBookMode);
+    if (active.inBookMode) bookMode.unlockSound(); // still inside the click that asked
     if (active.inBookMode) showBookMode(active);
     else bookMode.close();
   }
