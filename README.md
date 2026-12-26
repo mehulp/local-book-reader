@@ -50,3 +50,7 @@ tailscale serve reset
 Phases 4 and 5 swapped places on 2026-12-12, so the reader is complete end to end before the separate comic tool starts.
 
 Out for good: EPUB or any other format besides PDF; cloud hosting or accounts of the reader's own (Tailscale is the user's own private network, not a service the reader depends on); PDF editing; OCR.
+
+## Credits
+
+The page-turn sound (`reader/web/sounds/page-turn.wav`) is ["Pages that turn #8"](https://bigsoundbank.com/pages-that-turn-8-s2215.html) by Joseph SARDIN, BigSoundBank.com, under CC0.

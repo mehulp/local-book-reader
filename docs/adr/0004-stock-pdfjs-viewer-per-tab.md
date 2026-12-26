@@ -1,5 +1,7 @@
 # Each Reader Tab hosts the stock PDF.js viewer in its own iframe
 
+**Status (2026-12-26):** still binding. ADR 0009 adds Book Mode, a layer over this viewer that draws from its document.
+
 We embed the prebuilt PDF.js `viewer.html` once per Reader Tab rather than building our own UI on `pdfjs-dist`'s `PDFViewer`. Find, outline, thumbnails and zoom come for free, and Phase 1 builds nothing the stock viewer doesn't already do. The reader integrates through `PDFViewerApplication.eventBus`. The viewer's own resume history (`pdfjs.history` in localStorage) is **disabled**, so `reader.db` is the only source of truth for Reading Positions. Saves are blocked until the restore finishes, so the page-1 events fired during loading can't overwrite a saved position.
 
 ## Consequences
