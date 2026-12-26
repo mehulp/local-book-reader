@@ -100,6 +100,18 @@ _Avoid_: annotation, comment, highlight
 One **Book** open inside the reader window. A **Book** is open in at most one **Reader Tab**, and the set of open **Reader Tabs** comes back on the next launch.
 _Avoid_: window, session, pane
 
+**Document Mode**:
+The way of reading a **Book** in the PDF.js viewer: pages to scroll, zoom, search and select from. Every **Reader Tab** opens in it.
+_Avoid_: normal mode, viewer mode, scroll mode
+
+**Book Mode**:
+The way of reading a **Book** as a physical one: pages that fill the window and turn with a curl and a sound, with no text selection (ADR 0009).
+_Avoid_: flip mode, flipbook, immersive mode
+
+**Spread**:
+The one or two pages **Book Mode** shows at once. With two, the first page stands alone on the right, as a cover does, and then pages pair as 2–3, 4–5.
+_Avoid_: opening, double page
+
 **Reader State**:
 Everything the reader remembers about reading activity (**Reading Positions**, open **Reader Tabs**), kept beside the **Library** so it is backed up with it.
 _Avoid_: settings, profile, cache
