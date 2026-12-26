@@ -27,7 +27,7 @@ export function createBookMode({ element, onLeave }) {
   const sound = createPageSound({ onReady: () => (element.dataset.sound = "ready") });
   const controls = createBookControls({ element, sound, onLayoutChange: () => view?.layOut({ anew: true }) });
   let sessions = 0; // openings and closings so far; an earlier one still on its way is dropped
-  let view = null; // while open: { moved, goToPage, close }
+  let view = null; // while open: { layOut, pages, moved, goToPage, close }
   let jump = null; // a page asked for while opening
 
   // Cover the viewer in `iframe`, held through its position `keeper`, if the tab is still
@@ -65,6 +65,9 @@ export function createBookMode({ element, onLeave }) {
     if (view) view.goToPage(number);
     else jump = number;
   }
+
+  // The pages showing, left first; null until Book Mode has opened.
+  const pages = () => view?.pages() ?? null;
 
   function createView(held, aspect, iframe) {
     const listening = new AbortController();
@@ -330,6 +333,7 @@ export function createBookMode({ element, onLeave }) {
 
     return {
       layOut,
+      pages: () => spreads && spreads.pagesOf(spreads.indexOf(page)),
       // The viewer moved for another reason, such as a catch-up from another device.
       moved(number) {
         turner.abandon(); // the other device's place stands
@@ -365,5 +369,5 @@ export function createBookMode({ element, onLeave }) {
     return viewport.width / viewport.height;
   }
 
-  return { open, close, goToPage, unlockSound: sound.unlock, leaveFullScreen: controls.leaveFullScreen };
+  return { open, close, goToPage, pages, unlockSound: sound.unlock, leaveFullScreen: controls.leaveFullScreen };
 }

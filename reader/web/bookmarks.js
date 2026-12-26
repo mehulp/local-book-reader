@@ -7,12 +7,17 @@
 // reloads or the panel is closed, waits for the reader's return to its Book's tab, and
 // is discarded for another one only when the reader says so.
 //
+// In Book Mode with two pages showing, it bookmarks the left one, and the form offers the
+// right one (#73).
+//
 // With a passage selected in the viewer (#52), "Bookmark this page" bookmarks the page it
 // starts on instead, and its Note opens with the passage quoted, ready for a thought.
 
-export function createBookmarks({ toggle, panel, deleteDialog, discardDialog, currentPage, selectedPassage, goToPage }) {
+export function createBookmarks({ toggle, panel, deleteDialog, discardDialog, currentPages, selectedPassage, goToPage }) {
   const addButton = panel.querySelector("#bookmark-page");
   const form = panel.querySelector("#bookmark-form");
+  const pageChoice = panel.querySelector("#bookmark-page-choice");
+  const pageRadios = [...pageChoice.querySelectorAll("input")];
   const labelInput = panel.querySelector("#bookmark-label");
   const noteInput = panel.querySelector("#bookmark-note");
   const saveButton = panel.querySelector("#bookmark-save");
@@ -22,8 +27,8 @@ export function createBookmarks({ toggle, panel, deleteDialog, discardDialog, cu
   const problem = panel.querySelector("#bookmark-error");
   const deleteDialogNote = deleteDialog.querySelector("#bookmark-delete-note");
   let book = null; // the active Reader Tab's Book; null on the Shelf
-  // What the open form saves: { page } for a new Bookmark, { bookmark } for an edit; null
-  // while the form is closed.
+  // What the open form saves: { page, pages } for a new Bookmark, `pages` being those it
+  // may be of; { bookmark } for an edit; null while the form is closed.
   let target = null;
   let openedWith = null; // the label and Note the form opened with
   let formSession = 0; // bumped as the form opens or closes; a save from an earlier one is late
@@ -34,6 +39,7 @@ export function createBookmarks({ toggle, panel, deleteDialog, discardDialog, cu
   toggle.addEventListener("click", () => setOpen(panel.hidden));
   addButton.addEventListener("click", startBookmark);
   cancelButton.addEventListener("click", () => closeForm());
+  pageChoice.addEventListener("change", (event) => choosePage(Number(event.target.value)));
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     saveBookmark();
@@ -96,15 +102,16 @@ export function createBookmarks({ toggle, panel, deleteDialog, discardDialog, cu
     problem.textContent = "";
     const asked = shown;
     const passage = selectedPassage();
-    const page = passage ? passage.page : await currentPage();
-    if (asked !== shown) return; // another tab came up meanwhile: this page isn't its Book's
-    if (page === null) {
+    const pages = passage ? [passage.page] : await currentPages();
+    if (asked !== shown) return; // another tab came up meanwhile: these pages aren't its Book's
+    if (pages === null) {
       problem.textContent = "The page isn't known yet: try again once the Book has opened.";
       return;
     }
     if (target) return; // a form opened meanwhile
     const quote = passage ? quoted(passage.text, noteInput.maxLength) : "";
-    openForm({ page }, `Page ${page}`, quote);
+    const [page] = pages;
+    openForm({ page, pages }, defaultLabel(page), quote);
     if (quote) {
       noteInput.focus();
       noteInput.setSelectionRange(quote.length, quote.length);
@@ -143,12 +150,33 @@ export function createBookmarks({ toggle, panel, deleteDialog, discardDialog, cu
     target = what;
     openedWith = { label, note };
     formSession += 1;
+    offerPages();
     labelInput.value = label;
     noteInput.value = note;
     saveButton.disabled = false;
     form.hidden = false;
     addButton.hidden = true;
     addButton.after(form);
+  }
+
+  // The choice between two pages showing; hidden where there is only one.
+  function offerPages() {
+    const two = target.pages?.length === 2;
+    pageChoice.hidden = !two;
+    if (!two) return;
+    pageRadios.forEach((radio, side) => {
+      radio.value = String(target.pages[side]);
+      radio.checked = target.pages[side] === target.page;
+      radio.nextElementSibling.textContent = `${side ? "Right" : "Left"}, page ${target.pages[side]}`;
+    });
+  }
+
+  // A label still as offered follows the page; one the reader wrote stays.
+  function choosePage(page) {
+    const offered = defaultLabel(target.page);
+    if (labelInput.value === offered) labelInput.value = defaultLabel(page);
+    if (openedWith.label === offered) openedWith.label = defaultLabel(page);
+    target.page = page;
   }
 
   function placeInRow(item) {
@@ -287,6 +315,11 @@ async function send(method, url, body) {
   } catch (error) {
     return error.message;
   }
+}
+
+// What a new Bookmark's label reads until the reader writes one.
+function defaultLabel(page) {
+  return `Page ${page}`;
 }
 
 // A passage as a new Note opens with it: “in quotes”, its line breaks and runs of spaces
