@@ -76,7 +76,9 @@ def book_titled(page: Page, base_url: str, title: str) -> dict:
     return next(book for book in page.request.get(f"{base_url}/api/books").json()["books"] if book["title"] == title)
 
 
-def save_reading_position(page: Page, base_url: str, book: dict, page_number: int, scroll_ratio: float = 0.0) -> None:
+def save_reading_position(
+    page: Page, base_url: str, book: dict, page_number: int, scroll_ratio: float = 0.0, sequence: int = 1
+) -> None:
     """Save a Reading Position for the Book (as the Shelf's API lists it), as a page
     would, before the test opens the reader."""
     position = {
@@ -85,7 +87,7 @@ def save_reading_position(page: Page, base_url: str, book: dict, page_number: in
         "zoom": "auto",
         "scroll_ratio": scroll_ratio,
         "writer": "test",
-        "sequence": 1,
+        "sequence": sequence,
     }
     assert page.request.put(f"{base_url}{book['position_url']}", data=position).ok
 

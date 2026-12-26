@@ -55,9 +55,11 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
   let sentAfterAMinute = false;
   let shownSave = null; // the save this viewer last restored or caught up with
   let catchingUp = null; // the catch-up under way, if any
-  let holding = null; // while Book Mode is over the viewer: { onMoved }
-  let parked = null; // where Book Mode left the viewer: lastKnown stands until it moves on
-  let wanted = null; // the page last asked of the viewer from Book Mode
+  let holding = null; // while Book Mode is over the viewer: { onMoved, turnedTo }
+  // Where the viewer rests when it couldn't get to the position in lastKnown, such as a
+  // last page at a small zoom: lastKnown stands until the viewer moves on from there.
+  let parked = null;
+  let scrollTarget = null; // the page last asked of scrollToPage
   const restored = deferred(); // settles once the saved place is restored
 
   app.initializedPromise.then(() => {
@@ -74,7 +76,7 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
     if (stopped || app.pdfDocument !== book) return;
     if (fromServer) restore(app.pdfViewer, number, fromServer);
     shownSave = saveOf(fromServer);
-    lastKnown = measure(app.pdfViewer);
+    arrive(number, fromServer);
     app.eventBus.on("updateviewarea", onViewChanged);
     restored.resolve();
   }
@@ -92,9 +94,22 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
     }
     if (holding) return; // Book Mode says where we are
     const now = measure(app.pdfViewer);
-    if (!now || samePosition(now, lastKnown) || (parked && samePosition(now, parked))) return;
+    if (!now || samePosition(now, lastKnown) || isParked(now)) return;
     parked = null;
     moveTo(now);
+  }
+
+  function isParked(position) {
+    return parked !== null && position !== null && samePosition(position, parked);
+  }
+
+  // The viewer has been sent to a saved place: that place is the position, even where the
+  // viewer couldn't scroll as far as its page. Its own report of it isn't a move.
+  function arrive(number, saved) {
+    const here = measure(app.pdfViewer);
+    const short = saved && here && here.locator.value !== number;
+    parked = short ? here : null;
+    lastKnown = short ? { ...here, locator: { type: "page", value: number }, scroll_ratio: saved.scroll_ratio } : here;
   }
 
   function moveTo(position) {
@@ -147,20 +162,20 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
     if (!stillShowing() || unsent || lastKnown !== before) return;
     restore(app.pdfViewer, number, fromServer);
     shownSave = save;
-    parked = null;
-    lastKnown = measure(app.pdfViewer); // so the viewer's own report of it isn't a move
+    arrive(number, fromServer);
+    if (holding) holding.turnedTo = null; // the other device's place, not ours, stands now
     holding?.onMoved(number);
   }
 
   // Put the top of a page at the top of the viewer: at once if the page has been loaded.
   function scrollToPage(number) {
-    wanted = number;
+    scrollTarget = number;
     if (!isPlainVertical(app.pdfViewer)) {
       app.pdfViewer.currentPageNumber = number; // the viewer's own way, in every other layout
       return Promise.resolve();
     }
     const scroll = () => {
-      if (!stillShowing() || wanted !== number || app.pdfViewer.container.clientHeight === 0) return;
+      if (!stillShowing() || scrollTarget !== number || app.pdfViewer.container.clientHeight === 0) return;
       const page = app.pdfViewer.getPageView(number - 1).div;
       app.pdfViewer.container.scrollTop += pageTop(app.pdfViewer, page);
     };
@@ -176,26 +191,25 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
     await whenShown(app.pdfViewer.container);
     const here = measure(app.pdfViewer);
     if (!stillShowing() || !here) return null;
-    if (!parked || !samePosition(here, parked)) lastKnown = here;
-    const hold = { onMoved };
-    holding = hold;
-    let turnedTo = null;
+    if (!isParked(here)) lastKnown = here;
+    const taken = { onMoved, turnedTo: null };
+    holding = taken;
     return {
       page: lastKnown.locator.value,
       document: app.pdfDocument,
       viewerDocument: viewerWindow.document,
       rotation: app.pdfViewer.pagesRotation,
       turnTo(number) {
-        if (holding !== hold || !stillShowing()) return;
-        turnedTo = number;
+        if (holding !== taken || !stillShowing()) return;
+        taken.turnedTo = number;
         scrollToPage(number);
         moveTo({ ...lastKnown, locator: { type: "page", value: number }, scroll_ratio: 0 });
       },
       release() {
-        if (holding !== hold) return;
+        if (holding !== taken) return;
         holding = null;
-        if (turnedTo === null || !stillShowing()) return;
-        scrollToPage(turnedTo); // again: the window may have been resized or rotated since
+        if (taken.turnedTo === null || !stillShowing()) return;
+        scrollToPage(taken.turnedTo); // again: the window may have been resized or rotated since
         parked = measure(app.pdfViewer);
       },
     };
@@ -208,8 +222,8 @@ export function keepReadingPosition(viewerWindow, positionUrl) {
       await restored.promise;
       if (!stillShowing()) return null;
       const here = measure(app.pdfViewer);
-      const asLeft = holding || (parked && here && samePosition(here, parked));
-      return ((asLeft ? lastKnown : here) ?? lastKnown)?.locator.value ?? null;
+      const ours = holding || isParked(here);
+      return (ours ? lastKnown : here ?? lastKnown)?.locator.value ?? null;
     },
     // Show the top of the page at the current zoom, once the saved place is restored,
     // so the restore can't land after it (or a page-1 view be saved meanwhile).

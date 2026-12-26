@@ -4,6 +4,9 @@ from playwright.sync_api import Page, expect
 
 from tests.browser.reader_ui import (
     active_viewer,
+    bookmarks_panel,
+    open_bookmarks_panel,
+    select_in_viewer,
     book_mode,
     book_mode_button,
     book_titled,
@@ -58,8 +61,7 @@ def open_at(page: Page, library, serve, number: int, pages: int = 12, ratio: flo
 def wait_for_page(page: Page, number: int, ratio: float = 0.0) -> None:
     expect(active_viewer(page).locator("#pageNumber")).to_have_value(str(number))
     if ratio:
-        page.wait_for_function("() => true")
-        page.wait_for_timeout(300)
+        page.wait_for_timeout(300)  # the offset is restored just after the page
 
 
 def scale_value(page: Page) -> str:
@@ -198,3 +200,62 @@ def test_a_books_own_fonts_are_drawn_as_in_document_mode(page: Page, library, se
     assert abs(in_book_mode["shape"] / in_document_mode["shape"] - 1) < 0.05
     pairs = zip(in_book_mode["ink"], in_document_mode["ink"])
     assert sum(abs(a - b) for a, b in pairs) / len(in_book_mode["ink"]) < 25
+
+
+def test_after_a_catch_up_leaving_stays_where_the_other_device_was(page: Page, library, serve):
+    base_url = open_at(page, library, serve, 1)
+    enter_book_mode(page)
+    page.keyboard.press("ArrowRight")
+    shows(page, "Pages 2–3 of 12")
+    page.wait_for_timeout(2500)
+    save_reading_position(page, base_url, book_titled(page, base_url, "Kim"), 9, sequence=2)
+
+    page.evaluate("() => window.dispatchEvent(new Event('focus'))")
+    shows(page, "Pages 8–9 of 12")
+    page.keyboard.press("Escape")
+
+    wait_for_page(page, 9)
+    page.wait_for_timeout(2500)
+    assert saved_position(page, base_url)["locator"]["value"] == 9
+
+
+def test_a_bookmark_in_book_mode_ignores_a_selection_made_before(page: Page, library, serve):
+    open_at(page, library, serve, 1)
+    open_bookmarks_panel(page)
+    select_in_viewer(page, "Kim")
+    enter_book_mode(page)
+    page.keyboard.press("End")
+    shows(page, "Page 12 of 12")
+
+    page.get_by_role("button", name="Bookmark this page").click()
+
+    expect(bookmarks_panel(page).get_by_label("Note")).to_have_value("")
+    expect(bookmarks_panel(page).get_by_label("Label")).to_have_value("Page 12")
+
+
+def test_a_rebuilt_tab_shows_the_page_saved_though_the_viewer_cant_scroll_to_it(page: Page, library, serve):
+    open_at(page, library, serve, 1)
+    viewer_eval(page, "() => { PDFViewerApplication.pdfViewer.currentScaleValue = '0.25'; }")
+    enter_book_mode(page)
+    page.keyboard.press("End")
+    shows(page, "Page 12 of 12")
+    page.wait_for_timeout(2500)
+
+    page.reload()
+    expect(active_viewer(page).locator('.page[data-page-number="1"]')).to_be_attached()
+    enter_book_mode(page)
+
+    shows(page, "Page 12 of 12")
+
+
+def test_escape_in_the_bookmark_form_stays_in_book_mode(page: Page, library, serve):
+    open_at(page, library, serve, 4)
+    enter_book_mode(page)
+    open_bookmarks_panel(page)
+    page.get_by_role("button", name="Bookmark this page").click()
+    expect(bookmarks_panel(page).get_by_label("Label")).to_be_focused()
+
+    page.keyboard.press("Escape")
+
+    page.wait_for_timeout(300)
+    expect(book_mode(page)).to_be_visible()

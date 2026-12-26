@@ -115,12 +115,13 @@ export function createReaderTabs({
 
   // The passage last selected in the active tab's viewer, as { text, page }; null for none.
   function selectedPassage() {
+    if (active?.inBookMode) return null; // nothing is selected or quoted there (ADR 0009)
     return active?.passageKeeper?.passage() ?? null;
   }
 
   // Jump the active tab's viewer to a page (a Bookmark), once it has restored its place.
   async function goToPage(number) {
-    if (bookMode.isOpen()) return bookMode.goToPage(number);
+    if (active?.inBookMode) return bookMode.goToPage(number);
     const keeper = await keeperOf(active);
     await keeper?.goToPage(number);
   }
@@ -223,6 +224,7 @@ export function createReaderTabs({
   function toggleBookMode() {
     if (!active || active.book.unreadable) return;
     active.inBookMode = !active.inBookMode;
+    active.passageKeeper?.forget(); // a change of mode ends a quote
     onModeChanged(active.inBookMode);
     if (active.inBookMode) showBookMode(active);
     else bookMode.close();
@@ -231,8 +233,8 @@ export function createReaderTabs({
   // Once the tab's viewer has restored its place, if the tab still wants it by then.
   async function showBookMode(tab) {
     const keeper = await keeperOf(tab);
-    const wanted = () => active === tab && tab.inBookMode && tab.keeper === keeper;
-    if (keeper && wanted()) await bookMode.open(keeper, tab.iframe, wanted);
+    const stillAsked = () => active === tab && tab.inBookMode && tab.keeper === keeper;
+    if (keeper && stillAsked()) await bookMode.open(keeper, tab.iframe, stillAsked);
   }
 
   function discard(tab) {

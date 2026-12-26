@@ -1,6 +1,11 @@
 // The pages of a Book as pictures, drawn from the document its viewer already has open
 // (ADR 0009). Only those asked to be kept stay in memory.
 
+// A page as it is shown, turned as the reader turned it in the viewer.
+export function viewportOf(page, rotation, scale = 1) {
+  return page.getViewport({ scale, rotation: (page.rotate + rotation) % 360 });
+}
+
 // The canvas is made in the viewer's document because PDF.js installs a PDF's own fonts
 // there: a canvas of ours wouldn't find them.
 export function createPageBitmaps({ document: pdf, viewerDocument, rotation }, width, height) {
@@ -25,10 +30,8 @@ export function createPageBitmaps({ document: pdf, viewerDocument, rotation }, w
     const page = await pdf.getPage(number);
     if (closed || cache.get(number) !== entry) return null;
     entry.proxy = page;
-    const turned = (page.rotate + rotation) % 360;
-    const natural = page.getViewport({ scale: 1, rotation: turned });
-    const scale = Math.min(width / natural.width, height / natural.height);
-    const viewport = page.getViewport({ scale, rotation: turned });
+    const natural = viewportOf(page, rotation);
+    const viewport = viewportOf(page, rotation, Math.min(width / natural.width, height / natural.height));
     const canvas = viewerDocument.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
