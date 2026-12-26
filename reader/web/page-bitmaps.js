@@ -52,6 +52,8 @@ export function createPageBitmaps({ document: pdf, viewerDocument, rotation }, w
     cache.delete(number);
     entry.task?.cancel();
     entry.proxy?.cleanup(); // does nothing while the viewer is drawing that page too
+    // Given back now, not when collected: iPad Safari limits all canvases together.
+    if (entry.canvas) entry.canvas.width = entry.canvas.height = 0;
   }
 
   return {

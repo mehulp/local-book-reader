@@ -76,6 +76,7 @@ void main() {
     }
     c *= 1.0 - dark * strength;
   }
+  // The gutter's shadow; book-mode.js's shadeGutter draws the same on the resting pages.
   c *= 1.0 - gutter * 0.28 * exp(-abs(fromSpine) / (size.x * 0.035));
   colour = vec4(c, 1.0);
 }`;
@@ -89,9 +90,10 @@ export function createCurl(element) {
   canvas.setAttribute("aria-hidden", "true");
   const gl = canvas.getContext("webgl2", { antialias: true });
   if (!gl) return null;
+  const program = link(gl);
+  if (!program) return null; // pages then change at once
   element.append(canvas);
 
-  const program = link(gl);
   const at = Object.fromEntries(UNIFORMS.map((name) => [name, gl.getUniformLocation(program, name)]));
   const page = mesh(gl, program, 1, 1);
   const sheet = mesh(gl, program, 120, 80);
@@ -208,7 +210,9 @@ function link(gl) {
     gl.attachShader(program, shader);
   }
   gl.linkProgram(program);
-  return program;
+  if (gl.getProgramParameter(program, gl.LINK_STATUS)) return program;
+  console.warn(gl.getProgramInfoLog(program));
+  return null;
 }
 
 // A unit grid of columns × rows cells.

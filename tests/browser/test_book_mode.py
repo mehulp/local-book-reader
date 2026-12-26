@@ -259,3 +259,12 @@ def test_escape_in_the_bookmark_form_stays_in_book_mode(page: Page, library, ser
 
     page.wait_for_timeout(300)
     expect(book_mode(page)).to_be_visible()
+
+
+def test_book_modes_styles_leave_the_shelf_cards_alone(page: Page, library, serve):
+    library.pdf("Fiction/Kim.pdf", pages=3, text="Kim")
+    page.goto(serve())
+
+    pages = shelf_card(page, "Kim").get_by_text("3 pages")
+
+    assert pages.bounding_box()["height"] < 30

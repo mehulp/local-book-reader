@@ -1,8 +1,9 @@
 """Book Mode's page turns: the curl, taking hold of a page, and doing without the animation."""
 
+import pytest
 from playwright.sync_api import Page, expect
 
-from tests.browser.reader_ui import book_mode, enter_book_mode, shows
+from tests.browser.reader_ui import PORTRAIT, book_mode, enter_book_mode, shows
 from tests.browser.test_book_mode import TALL, WIDE, open_at, saved_position
 from tests.browser.test_reading_position import record_saves
 
@@ -164,3 +165,52 @@ def test_without_webgl_book_mode_still_turns_pages(page: Page, library, serve):
     shows(page, "Pages 2–3 of 12")
     drag(page, 0.75, -0.4)
     shows(page, "Pages 4–5 of 12")
+
+
+@pytest.mark.parametrize(
+    "viewport, right, pages",
+    [(WIDE, "800px", "Page 6 of 12"), (TALL, "-700px", "Pages 4–5 of 12")],
+    ids=["two-to-one", "one-to-two"],
+)
+def test_a_resize_in_mid_turn_lands_where_the_turn_was_going(page: Page, library, serve, viewport, right, pages):
+    open_at(page, library, serve, 4, viewport=viewport)
+    enter_book_mode(page)
+
+    # In one task, so the leaf is certainly still in the air when the room changes.
+    page.evaluate(
+        """(right) => {
+            window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+            document.getElementById("viewers").style.right = right;
+        }""",
+        right,
+    )
+
+    shows(page, pages)
+
+
+def test_a_quick_second_turn_curls_too(page: Page, library, serve):
+    open_at(page, library, serve, 1, viewport=WIDE)
+    enter_book_mode(page)
+
+    page.keyboard.press("ArrowRight")
+    page.wait_for_timeout(100)
+    page.keyboard.press("ArrowRight")
+    page.wait_for_timeout(150)
+
+    expect(curl(page)).to_be_visible(timeout=1)  # still in the air, not snapped into place
+    shows(page, "Pages 4–5 of 12")
+
+
+def test_a_tap_that_drifts_a_little_still_turns(ipad, library, serve):
+    page = ipad()
+    open_at(page, library, serve, 4, viewport=PORTRAIT)
+    enter_book_mode(page)
+    box = book_mode(page).bounding_box()
+    x, y = box["x"] + box["width"] * 0.8, box["y"] + box["height"] / 2
+    cdp = page.context.new_cdp_session(page)
+
+    for kind, at in [("touchStart", x), ("touchMove", x - 10), ("touchEnd", None)]:
+        points = [] if at is None else [{"x": at, "y": y}]
+        cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+
+    shows(page, "Page 5 of 12")

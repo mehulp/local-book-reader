@@ -3,8 +3,7 @@
 //
 // The host gives it `scene(by)`: the pictures a turn of `by` needs ({ front, back, left,
 // right }, the leaf's two sides and the pages left lying), or null if they aren't drawn yet.
-// It is told `landed(by)` when the turn completes, and `landing(ms)` when a turn that will
-// complete is that far from it.
+// It is told `landed(by)` when the turn completes.
 
 import { createLeaf } from "./page-turn.js";
 
@@ -12,7 +11,7 @@ const DURATION_MS = 500;
 const SHORTEST_MS = 140; // the rest of a turn let go of near its end
 const LIFT = 0.14; // how far the corner rises on its way over, in page heights
 
-export function createTurner({ curl, scene, landed, landing = () => {} }) {
+export function createTurner({ curl, scene, landed }) {
   let size = null; // { w, h, two }
   let turn = null; // the leaf in the air
   let frame = null;
@@ -59,7 +58,6 @@ export function createTurner({ curl, scene, landed, landing = () => {} }) {
     const t = turn;
     t.goal = goal;
     cancelAnimationFrame(frame); // a drag's last draw, still waiting
-    if (completes(t, goal)) landing(duration);
     const from = t.at;
     const started = performance.now();
     const step = (now) => {
@@ -76,17 +74,24 @@ export function createTurner({ curl, scene, landed, landing = () => {} }) {
 
   // The leaf comes to rest: told of if it turned, and the curl's layer cleared away once
   // the host has drawn the pages underneath.
-  function end() {
+  // Take the leaf out of the air; returns it, or null if there was none.
+  function drop() {
     const t = turn;
-    if (!t) return;
     cancelAnimationFrame(frame);
     frame = null;
     turn = null;
+    return t;
+  }
+
+  function end() {
+    const t = drop();
+    if (!t) return;
     if (t.goal && completes(t, t.goal)) landed(t.by);
     else curl.hide();
   }
 
   return {
+    inAir: () => turn !== null,
     resize(next) {
       size = next;
     },
@@ -131,9 +136,7 @@ export function createTurner({ curl, scene, landed, landing = () => {} }) {
     finish: end,
     // Forget the leaf in the air, turned or not.
     abandon() {
-      cancelAnimationFrame(frame);
-      frame = null;
-      turn = null;
+      drop();
       curl?.hide();
     },
   };

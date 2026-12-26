@@ -30,7 +30,7 @@ export function createLeaf(w, h, cornerY) {
     let dx = home.x - corner.x;
     let dy = home.y - corner.y;
     const length = Math.hypot(dx, dy);
-    if (length < 0.5) return FLAT(w);
+    if (length < 0.5) return flat(w);
     dx /= length;
     dy /= length;
     const progress = progressAt(corner);
@@ -50,4 +50,4 @@ export function createLeaf(w, h, cornerY) {
 }
 
 // No fold in reach of the page: it lies flat.
-export const FLAT = (w) => ({ point: { x: w * 4, y: 0 }, normal: { x: 1, y: 0 }, radius: 1, strength: 0 });
+const flat = (w) => ({ point: { x: w * 4, y: 0 }, normal: { x: 1, y: 0 }, radius: 1, strength: 0 });

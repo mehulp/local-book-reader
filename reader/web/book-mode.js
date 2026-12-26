@@ -12,7 +12,7 @@ const MARGIN = 24; // CSS px around the pages
 const MAX_PIXEL_RATIO = 2;
 // Two pages once the window has most of the room for two at full height.
 const TWO_PAGES_FROM = 1.6; // times one page's width at full height
-const CLICK_SLOP = 6; // px a pointer may move and still be a click
+const CLICK_SLOP = { mouse: 6, touch: 14, pen: 10 }; // px a pointer may move and still be a click
 // Let go while still moving this fast, this soon after the last move, is a flick.
 const FLICK_SPEED = 0.35; // px a ms
 const FLICK_WITHIN_MS = 120;
@@ -69,6 +69,7 @@ export function createBookMode({ element, onLeave }) {
     let size = null; // of one page, in CSS px
     let bitmaps = null;
     let paints = 0;
+    let heading = 1; // the way the last turn went: a quick next one is likely the same way
     const curl = createCurl(element);
     const turner = createTurner({
       curl,
@@ -84,13 +85,13 @@ export function createBookMode({ element, onLeave }) {
       if (width <= 0 || height <= 0) return;
       if (size && element.clientWidth === size.boxWidth && element.clientHeight === size.boxHeight) return;
       const two = width > height * aspect * TWO_PAGES_FROM;
+      turner.finish(); // a leaf in the air lands in the layout it was lifted in
       const w = Math.floor(Math.min(width / (two ? 2 : 1), height * aspect));
       const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
       spreads = createSpreads(count, two);
       size = { w, h: Math.floor(w / aspect), ratio, boxWidth: element.clientWidth, boxHeight: element.clientHeight };
       canvas.width = Math.round(element.clientWidth * ratio);
       canvas.height = Math.round(element.clientHeight * ratio);
-      turner.finish();
       bitmaps?.close();
       bitmaps = createPageBitmaps(held, Math.round(size.w * ratio), Math.round(size.h * ratio));
       turner.resize({ w: size.w, h: size.h, two });
@@ -110,6 +111,8 @@ export function createBookMode({ element, onLeave }) {
       const index = spreads.indexOf(page);
       const sides = spreads.sides(index);
       const pictures = bitmaps;
+      const near = nearPages(index);
+      pictures.keep(near); // at once: pages skipped through aren't finished or kept
       delete element.dataset.ready;
       const drawn = await Promise.all(
         Object.entries(sides).map(async ([side, number]) => [side, number && (await pictures.get(number))]),
@@ -117,7 +120,7 @@ export function createBookMode({ element, onLeave }) {
       if (painting !== paints || listening.signal.aborted) return;
       drawResting(Object.fromEntries(drawn));
       canvas.setAttribute("aria-label", nameOf(spreads.pagesOf(index)));
-      prepare(index);
+      prepare(near);
     }
 
     // The Spread lying flat, with the shadow of the gutter between two pages.
@@ -131,7 +134,12 @@ export function createBookMode({ element, onLeave }) {
       const x = { left: spine - w, right: spine, only: spine };
       for (const [side, picture] of Object.entries(sides)) if (picture) context.drawImage(picture, x[side], top);
       if (spreads.two) shadeGutter(context, spine, top, w, h);
-      curl?.hide(); // the pages under a landed leaf are now drawn
+      hideCurl(); // the pages under a landed leaf are now drawn
+    }
+
+    // Unless another leaf is already in the air.
+    function hideCurl() {
+      if (!turner.inAir()) curl?.hide();
     }
 
     // As curl.js shades it, so nothing changes as a leaf lands.
@@ -171,12 +179,15 @@ export function createBookMode({ element, onLeave }) {
       return scene;
     }
 
-    // Draw the neighbouring Spreads ahead of time, and forget those further off.
-    function prepare(index) {
-      const near = [index, index + 1, index - 1].flatMap((i) =>
+    // The pages of the Spread, its neighbours, and one further the way we're heading.
+    function nearPages(index) {
+      return [index, index + 1, index - 1, index + 2 * heading].flatMap((i) =>
         i >= spreads.first && i <= spreads.last ? spreads.pagesOf(i) : [],
       );
-      bitmaps.keep(near);
+    }
+
+    // Draw them ahead of time.
+    function prepare(near) {
       const pictures = bitmaps;
       const painted = paints;
       Promise.all(near.map((number) => pictures.get(number))).then((drawn) => {
@@ -193,7 +204,8 @@ export function createBookMode({ element, onLeave }) {
 
     // Show the Spread at `index`, and put the Reading Position at its lowest page.
     function goTo(index) {
-      if (index < spreads.first || index > spreads.last || index === spreads.indexOf(page)) return curl?.hide();
+      if (index < spreads.first || index > spreads.last || index === spreads.indexOf(page)) return hideCurl();
+      heading = Math.sign(index - spreads.indexOf(page));
       page = spreads.pagesOf(index)[0];
       held.turnTo(page);
       paint();
@@ -233,8 +245,8 @@ export function createBookMode({ element, onLeave }) {
     );
 
     // A press that stays put is a click; one that moves takes hold of a page.
-    let press = null; // { id, start, last, at, speed, dragged, held }
-    const inBook = (event) => {
+    let press = null; // { id, start, last, time, speed, way, grip }
+    const fromSpine = (event) => {
       const box = element.getBoundingClientRect();
       return { x: event.clientX - box.left - size.origin.x, y: event.clientY - box.top - size.origin.y };
     };
@@ -245,8 +257,8 @@ export function createBookMode({ element, onLeave }) {
       (event) => {
         if (!spreads || press || !event.isPrimary || event.button !== 0) return;
         element.setPointerCapture(event.pointerId);
-        const point = inBook(event);
-        press = { id: event.pointerId, start: point, last: point, at: event.timeStamp, speed: 0, dragged: 0, held: null };
+        const point = fromSpine(event);
+        press = { id: event.pointerId, start: point, last: point, time: event.timeStamp, speed: 0, way: 0, grip: null };
       },
       until,
     );
@@ -254,42 +266,42 @@ export function createBookMode({ element, onLeave }) {
       "pointermove",
       (event) => {
         if (press?.id !== event.pointerId) return;
-        const point = inBook(event);
+        const point = fromSpine(event);
         const dx = point.x - press.start.x;
-        press.speed = (point.x - press.last.x) / Math.max(event.timeStamp - press.at, 1);
+        press.speed = (point.x - press.last.x) / Math.max(event.timeStamp - press.time, 1);
         press.last = point;
-        press.at = event.timeStamp;
-        if (!press.dragged) {
-          if (Math.hypot(dx, point.y - press.start.y) <= CLICK_SLOP) return;
-          press.dragged = dx < 0 ? 1 : -1; // the way it would turn
+        press.time = event.timeStamp;
+        if (!press.way) {
+          if (Math.hypot(dx, point.y - press.start.y) <= CLICK_SLOP[event.pointerType]) return;
+          press.way = dx < 0 ? 1 : -1; // the way it would turn
           turner.finish();
-          press.held = turner.grab(press.dragged, cornerFor(press.start));
+          press.grip = turner.grab(press.way, cornerFor(press.start));
         }
-        press.held?.move(dx, point.y - press.start.y);
+        press.grip?.move(dx, point.y - press.start.y);
       },
       until,
     );
     const letGo = (event) => {
       if (press?.id !== event.pointerId) return;
-      const { start, last, at, speed, dragged, held } = press;
+      const { start, last, time, speed, way, grip } = press;
       press = null;
       const taken = event.type === "pointercancel";
-      if (!dragged) {
+      if (!way) {
         if (taken) return;
         // The right of the open pages goes on; with one page, its right two thirds.
         const onFrom = spreads.two ? 0 : size.w / 3;
         turn(start.x > onFrom ? 1 : -1, { cornerY: cornerFor(start) });
         return;
       }
-      const flicked = event.timeStamp - at < FLICK_WITHIN_MS && Math.abs(speed) > FLICK_SPEED;
-      if (held) {
-        if (taken) held.cancel();
-        else held.release(flicked ? Math.sign(speed) : 0);
+      const flicked = event.timeStamp - time < FLICK_WITHIN_MS && Math.abs(speed) > FLICK_SPEED;
+      if (grip) {
+        if (taken) grip.cancel();
+        else grip.release(flicked ? Math.sign(speed) : 0);
         return;
       }
       // Without the curl, the same drag changes the page at once.
-      const dx = (last.x - start.x) * -dragged;
-      if (!taken && (flicked ? Math.sign(speed) === -dragged : dx > size.w / 3)) turn(dragged, { atOnce: true });
+      const dx = (last.x - start.x) * -way;
+      if (!taken && (flicked ? Math.sign(speed) === -way : dx > size.w / 3)) turn(way, { atOnce: true });
     };
     element.addEventListener("pointerup", letGo, until);
     element.addEventListener("pointercancel", letGo, until);
