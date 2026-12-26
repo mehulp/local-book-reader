@@ -10,6 +10,9 @@ from tests.browser.reader_ui import (
     bookmarks_panel,
     enter_book_mode,
     open_bookmarks_panel,
+    save_reading_position,
+    shelf_card,
+    book_titled,
     shows,
     spread,
 )
@@ -129,3 +132,38 @@ def test_a_note_is_added_and_edited_and_typing_it_turns_no_pages(page: Page, lib
     save(page)
 
     expect(bookmark_rows(page).get_by_role("button", name="The lama, page 4: The River of the Arrow")).to_be_visible()
+
+
+def test_a_bookmark_jumped_to_before_the_book_has_opened_is_not_lost(page: Page, library, serve):
+    library.pdf("Fiction/Kim.pdf", pages=12, text="Kim")
+    base_url = serve()
+    save_reading_position(page, base_url, book_titled(page, base_url, "Kim"), 4)
+    bookmark(page, base_url, "Kim", 9, "The River")
+    held = []
+    page.route("**/web/viewer.mjs", lambda route: held.append(route))  # the viewer can't start
+    page.goto(base_url)
+    with page.expect_request("**/web/viewer.mjs"):
+        shelf_card(page, "Kim").click()
+    book_mode_button(page).click()  # asked for, but there is no viewer to cover yet
+    open_bookmarks_panel(page)
+
+    bookmarks_panel(page).get_by_role("button", name="The River, page 9").click()
+    held[0].continue_()
+
+    shows(page, "Pages 8–9 of 12")
+
+
+def test_a_bookmark_taken_as_a_page_turns_is_of_the_spread_turned_to(page: Page, library, serve):
+    reading(page, library, serve, 4)
+    shows(page, "Pages 4–5 of 12")  # drawn again beside the panel, so the next turn curls
+
+    # In one task, so the leaf is certainly still in the air when the button is pressed.
+    page.evaluate(
+        """() => {
+            window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+            document.getElementById("bookmark-page").click();
+        }"""
+    )
+
+    expect(page_choice(page, "Left, page 6")).to_be_checked()
+    shows(page, "Pages 6–7 of 12")

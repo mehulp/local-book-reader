@@ -110,7 +110,7 @@ export function createReaderTabs({
   // restored its place, or those Book Mode shows, left first. Null on the Shelf, for an
   // Unreadable Book, or if the viewer has gone.
   async function currentPages() {
-    if (active?.inBookMode) return bookMode.pages();
+    if (active?.inBookMode) return bookMode.pagesShowing();
     const keeper = await keeperOf(active);
     const page = (await keeper?.currentPage()) ?? null;
     return page === null ? null : [page];

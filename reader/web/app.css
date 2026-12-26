@@ -254,7 +254,6 @@ main { flex: 1; min-height: 0; position: relative; }
 }
 .book-controls button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 @media (pointer: coarse) {
-  .bookmark-page-choice label { display: flex; align-items: center; min-height: 44px; }
   .book-controls button { min-height: 44px; min-width: 44px; }
 }
 /* In Book Mode the top bar and the Bookmarks panel lie over it, and the bar rests with the
@@ -489,6 +488,9 @@ body.book-mode-open { background: #33302c; } /* what shows where the resting bar
 .bookmark-page-choice[hidden] { display: none; }
 .bookmark-page-choice label { display: block; padding: 2px 0; }
 .bookmark-form .bookmark-page-choice input { width: auto; margin: 0 4px 0 0; }
+@media (pointer: coarse) {
+  .bookmark-page-choice label { display: flex; align-items: center; min-height: 44px; }
+}
 .bookmark-form input, .bookmark-form textarea {
   box-sizing: border-box;
   width: 100%;
