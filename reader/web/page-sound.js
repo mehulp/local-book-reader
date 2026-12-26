@@ -10,18 +10,32 @@ const VOLUME = 0.6;
 export function createPageSound({ onReady = () => {} } = {}) {
   let context = null;
   let clip = null; // the decoded recording
+  let loading = false;
+  let fetched = fetchClip(); // ahead of the first gesture, so the first turn has it
   let snap = 0; // seconds into it: its loudest moment
-  let playing = null; // { gain } of the sound last started
+  let lastGain = null; // of the sound last started
   let on = savedOn();
 
-  async function load() {
+  // The clip's bytes, or null if they couldn't be fetched.
+  async function fetchClip() {
     try {
       const response = await fetch(CLIP);
-      clip = await context.decodeAudioData(await response.arrayBuffer());
-    } catch (error) {
-      console.warn("Couldn't load the page sound", error);
-      return;
+      return response.ok ? await response.arrayBuffer() : null;
+    } catch {
+      return null;
     }
+  }
+
+  async function load() {
+    loading = true;
+    try {
+      const bytes = (await fetched) ?? (await (fetched = fetchClip()));
+      if (bytes) clip = await context.decodeAudioData(bytes.slice(0)); // decoding takes the buffer
+    } catch (error) {
+      console.warn("Couldn't decode the page sound", error);
+    }
+    loading = false;
+    if (!clip) return; // the next gesture tries again
     const data = clip.getChannelData(0);
     let at = 0;
     for (let i = 1; i < data.length; i += 1) if (Math.abs(data[i]) > Math.abs(data[at])) at = i;
@@ -29,9 +43,16 @@ export function createPageSound({ onReady = () => {} } = {}) {
     onReady();
   }
 
+  function hush() {
+    lastGain?.gain.setTargetAtTime(0, context.currentTime, 0.03);
+    lastGain = null;
+  }
+
   return {
     isOn: () => on,
-    isReady: () => clip !== null,
+
+    // Fade what is still playing: the page it belonged to is done with.
+    hush,
 
     setOn(next) {
       on = next;
@@ -45,10 +66,8 @@ export function createPageSound({ onReady = () => {} } = {}) {
 
     // Must be called from a tap, click or key press: iPad Safari starts no sound otherwise.
     unlock() {
-      if (!context) {
-        context = new AudioContext();
-        load();
-      }
+      context ??= new AudioContext();
+      if (!clip && !loading) load();
       if (context.state !== "running") context.resume().catch(() => {});
     },
 
@@ -62,8 +81,8 @@ export function createPageSound({ onReady = () => {} } = {}) {
       node.playbackRate.value = 0.93 + Math.random() * 0.14;
       gain.gain.value = VOLUME * (0.85 + Math.random() * 0.3);
       node.connect(gain).connect(context.destination);
-      playing?.gain.gain.setTargetAtTime(0, context.currentTime, 0.03); // quick turns don't pile up
-      playing = { gain };
+      hush(); // quick turns don't pile up
+      lastGain = gain;
       const lead = ms / 1000 - snap / node.playbackRate.value;
       node.start(context.currentTime + Math.max(lead, 0), Math.max(-lead, 0) * node.playbackRate.value);
     },

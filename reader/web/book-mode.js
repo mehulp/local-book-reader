@@ -24,10 +24,12 @@ export function createBookMode({ element, onLeave }) {
   const canvas = element.querySelector("canvas");
   const soundButton = element.querySelector(".book-sound");
   const sound = createPageSound({ onReady: () => (element.dataset.sound = "ready") });
-  soundButton.setAttribute("aria-pressed", String(sound.isOn()));
+  const showSound = () => soundButton.setAttribute("aria-pressed", String(sound.isOn()));
+  showSound();
+  soundButton.addEventListener("mousedown", (event) => event.preventDefault()); // keys stay the page's
   soundButton.addEventListener("click", () => {
     sound.setOn(!sound.isOn());
-    soundButton.setAttribute("aria-pressed", String(sound.isOn()));
+    showSound();
   });
   let sessions = 0; // openings and closings so far; an earlier one still on its way is dropped
   let view = null; // while open: { moved, goToPage, close }
@@ -222,12 +224,14 @@ export function createBookMode({ element, onLeave }) {
 
     // Turn by one Spread: with the curl where it can, at once where not.
     function turn(by, { atOnce = false, cornerY } = {}) {
+      sound.hush();
       turner.finish(); // a new turn doesn't wait for the one in the air
       if (atOnce || !turner.turn(by, cornerY)) goTo(spreads.indexOf(page) + by);
     }
 
     // Home, End and the like: no leaf turns.
     function jumpTo(index) {
+      sound.hush();
       turner.finish();
       goTo(index);
     }
@@ -288,6 +292,7 @@ export function createBookMode({ element, onLeave }) {
         if (!press.way) {
           if (Math.hypot(dx, point.y - press.start.y) <= CLICK_SLOP[event.pointerType]) return;
           press.way = dx < 0 ? 1 : -1; // the way it would turn
+          sound.hush();
           turner.finish();
           press.grip = turner.grab(press.way, cornerFor(press.start));
         }
@@ -328,6 +333,7 @@ export function createBookMode({ element, onLeave }) {
       // The viewer moved for another reason, such as a catch-up from another device.
       moved(number) {
         turner.abandon(); // the other device's place stands
+        sound.hush();
         page = number;
         if (spreads) paint();
       },
@@ -337,6 +343,7 @@ export function createBookMode({ element, onLeave }) {
       },
       close() {
         turner.finish(); // a page on its way over has been turned
+        sound.hush();
         listening.abort();
         resized.disconnect();
         curl?.close();

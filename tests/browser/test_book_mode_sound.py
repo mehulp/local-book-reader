@@ -105,3 +105,67 @@ def test_sound_turned_off_stays_off_after_a_reload(page: Page, library, serve):
     page.keyboard.press("ArrowRight")
     shows(page, "Pages 8–9 of 12")
     assert sounds(page) == []
+
+
+# Notes each time a sound is told to fade.
+WATCH_FADES = """() => {
+    window.fades = 0;
+    const fade = AudioParam.prototype.setTargetAtTime;
+    AudioParam.prototype.setTargetAtTime = function (target, ...rest) {
+        if (target === 0) window.fades += 1;
+        return fade.call(this, target, ...rest);
+    };
+}"""
+
+
+def test_the_sound_fades_when_the_next_page_is_taken_hold_of(page: Page, library, serve):
+    start_reading(page, library, serve)
+    page.keyboard.press("ArrowRight")
+    shows(page, "Pages 6–7 of 12")
+    page.evaluate(WATCH_FADES)
+
+    drag(page, 0.75, -0.08)  # held, then falls back
+
+    assert page.evaluate("() => window.fades") >= 1
+    assert len(sounds(page)) == 1
+
+
+@pytest.mark.parametrize("key", ["Escape", "End"], ids=["leaving", "a-jump"])
+def test_the_sound_fades_on_leaving_and_on_a_jump(page: Page, library, serve, key):
+    start_reading(page, library, serve)
+    page.keyboard.press("ArrowRight")
+    shows(page, "Pages 6–7 of 12")
+    page.evaluate(WATCH_FADES)
+
+    page.keyboard.press(key)
+
+    page.wait_for_function("() => window.fades >= 1")
+
+
+def test_after_using_the_sound_button_space_still_turns_the_page(page: Page, library, serve):
+    start_reading(page, library, serve)
+    sound_button(page).click()
+
+    page.keyboard.press("Space")
+
+    shows(page, "Pages 6–7 of 12")
+    expect(sound_button(page)).to_have_attribute("aria-pressed", "false")
+
+
+def test_a_clip_that_failed_to_load_is_fetched_again(page: Page, library, serve):
+    failed = []
+
+    def fail_once(route):
+        if failed:
+            return route.fallback()
+        failed.append(route)
+        route.abort()
+
+    page.route("**/sounds/page-turn.wav", fail_once)
+    open_at(page, library, serve, 4)
+    enter_book_mode(page)
+    page.wait_for_timeout(300)
+
+    page.keyboard.press("ArrowRight")  # a gesture: try again
+
+    expect(book_mode(page)).to_have_attribute("data-sound", "ready")
