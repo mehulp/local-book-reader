@@ -1,8 +1,10 @@
 // Book Mode (ADR 0009): a layer over the active Reader Tab's viewer that shows one Spread
 // at a time and turns through them by click, drag and key, with a curl (turner.js). It draws from the viewer's own open
 // document, and its pages are pictures. The viewer's position keeper still saves the
-// Reading Position: Book Mode holds it, and tells it each page turned to.
+// Reading Position: Book Mode holds it, and tells it each page turned to. Its controls are
+// in book-controls.js.
 
+import { createBookControls } from "./book-controls.js";
 import { createCurl } from "./curl.js";
 import { createPageBitmaps, viewportOf } from "./page-bitmaps.js";
 import { createPageSound } from "./page-sound.js";
@@ -22,15 +24,8 @@ const TURN_KEYS = { ArrowRight: 1, ArrowLeft: -1, PageDown: 1, PageUp: -1, " ": 
 // `onLeave()` is the reader asking for Document Mode.
 export function createBookMode({ element, onLeave }) {
   const canvas = element.querySelector("canvas");
-  const soundButton = element.querySelector(".book-sound");
   const sound = createPageSound({ onReady: () => (element.dataset.sound = "ready") });
-  const showSound = () => soundButton.setAttribute("aria-pressed", String(sound.isOn()));
-  showSound();
-  soundButton.addEventListener("mousedown", (event) => event.preventDefault()); // keys stay the page's
-  soundButton.addEventListener("click", () => {
-    sound.setOn(!sound.isOn());
-    showSound();
-  });
+  const controls = createBookControls({ element, sound, onLayoutChange: () => view?.layOut({ anew: true }) });
   let sessions = 0; // openings and closings so far; an earlier one still on its way is dropped
   let view = null; // while open: { moved, goToPage, close }
   let jump = null; // a page asked for while opening
@@ -52,6 +47,7 @@ export function createBookMode({ element, onLeave }) {
     if (session !== sessions || !stillAsked()) return;
     element.hidden = false;
     iframe.inert = true;
+    controls.show();
     element.focus({ preventScroll: true });
     view = createView(held, aspect, iframe);
     if (jump !== null) view.goToPage(jump);
@@ -90,12 +86,14 @@ export function createBookMode({ element, onLeave }) {
       landing: sound.landing,
     });
 
-    function layOut() {
+    // `anew` when more than the room has changed.
+    function layOut({ anew = false } = {}) {
       const width = element.clientWidth - 2 * MARGIN;
       const height = element.clientHeight - 2 * MARGIN;
       if (width <= 0 || height <= 0) return;
-      if (size && element.clientWidth === size.boxWidth && element.clientHeight === size.boxHeight) return;
-      const two = width > height * aspect * TWO_PAGES_FROM;
+      if (!anew && size && element.clientWidth === size.boxWidth && element.clientHeight === size.boxHeight) return;
+      const choice = controls.layout();
+      const two = choice === "two" || (choice === "auto" && width > height * aspect * TWO_PAGES_FROM);
       turner.finish(); // a leaf in the air lands in the layout it was lifted in
       const w = Math.floor(Math.min(width / (two ? 2 : 1), height * aspect));
       const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
@@ -253,6 +251,7 @@ export function createBookMode({ element, onLeave }) {
         else if (event.key === "End") jumpTo(spreads.last);
         else return;
         event.preventDefault();
+        element.focus({ preventScroll: true }); // off the top bar's buttons, which can then rest
       },
       until,
     );
@@ -273,7 +272,7 @@ export function createBookMode({ element, onLeave }) {
       "pointerdown",
       (event) => {
         if (!spreads || press || !event.isPrimary || event.button !== 0) return;
-        if (event.target.closest("button")) return; // a control, not the page
+        if (controls.claims(event)) return;
         element.setPointerCapture(event.pointerId);
         const point = fromSpine(event);
         press = { id: event.pointerId, start: point, last: point, time: event.timeStamp, speed: 0, way: 0, grip: null };
@@ -306,7 +305,7 @@ export function createBookMode({ element, onLeave }) {
       press = null;
       const taken = event.type === "pointercancel";
       if (!way) {
-        if (taken) return;
+        if (taken || controls.takesTap(event)) return;
         // The right of the open pages goes on; with one page, its right two thirds.
         const onFrom = spreads.two ? 0 : size.w / 3;
         turn(start.x > onFrom ? 1 : -1, { cornerY: cornerFor(start) });
@@ -330,6 +329,7 @@ export function createBookMode({ element, onLeave }) {
     resized.observe(element); // again on a resize or rotation
 
     return {
+      layOut,
       // The viewer moved for another reason, such as a catch-up from another device.
       moved(number) {
         turner.abandon(); // the other device's place stands
@@ -349,6 +349,7 @@ export function createBookMode({ element, onLeave }) {
         curl?.close();
         bitmaps?.close();
         held.release();
+        controls.hide();
         iframe.inert = false;
         element.hidden = true;
         delete element.dataset.ready;

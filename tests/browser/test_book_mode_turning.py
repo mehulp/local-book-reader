@@ -180,7 +180,7 @@ def test_a_resize_in_mid_turn_lands_where_the_turn_was_going(page: Page, library
     page.evaluate(
         """(right) => {
             window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
-            document.getElementById("viewers").style.right = right;
+            document.getElementById("book-mode").style.right = right;
         }""",
         right,
     )
