@@ -10,6 +10,7 @@ import { createSettings } from "./settings.js";
 import { categoriesText, coverImage, deleteButton, finishedBadge, finishedToggle, pagesText } from "./book-parts.js";
 import { fetchReadingStatus, setFinished } from "./reading-status.js";
 import { createBookmarks } from "./bookmarks.js";
+import { createBookMode } from "./book-mode.js";
 import { createDictionary } from "./dictionary.js";
 import { watchSelectedWord } from "./selected-word.js";
 
@@ -28,6 +29,7 @@ const continueSection = document.getElementById("continue-reading");
 const continueList = document.getElementById("continue-books");
 const deleteBookButton = document.getElementById("delete-book");
 const finishedBookButton = document.getElementById("finished-book");
+const bookModeButton = document.getElementById("book-mode-toggle");
 let activeFinished = null; // whether the active Reader Tab's Book is Finished; null: not known yet
 let statusLoads = 0; // its Reading Status loads so far; only the latest is shown
 let refreshes = 0; // Continue Reading loads so far; only the latest is shown
@@ -50,7 +52,17 @@ const scans = watchScans({
   onRescanned: (titles) => scanNotice.show(titles),
 });
 
+const bookMode = createBookMode({
+  element: document.getElementById("book-mode"),
+  onLeave: () => readerTabs.toggleBookMode(),
+});
+
 const readerTabs = createReaderTabs({
+  bookMode,
+  onModeChanged: (inBookMode) => {
+    bookModeButton.setAttribute("aria-pressed", String(inBookMode));
+    if (!inBookMode) bookMode.leaveFullScreen();
+  },
   tabList: document.getElementById("tabs"),
   shelfTab: document.getElementById("shelf-tab"),
   shelfSection,
@@ -65,6 +77,7 @@ const readerTabs = createReaderTabs({
     activeBook = book;
     deleteBookButton.hidden = book === null;
     finishedBookButton.hidden = book === null;
+    bookModeButton.hidden = book === null || book.unreadable;
     showFinishedButton();
     bookmarks.show(book);
     dictionary.show(book);
@@ -85,7 +98,7 @@ const bookmarks = createBookmarks({
   panel: document.getElementById("bookmarks-panel"),
   deleteDialog: document.getElementById("bookmark-delete-dialog"),
   discardDialog: document.getElementById("bookmark-discard-dialog"),
-  currentPage: () => readerTabs.currentPage(),
+  currentPages: () => readerTabs.currentPages(),
   selectedPassage: () => readerTabs.selectedPassage(),
   goToPage: (number) => readerTabs.goToPage(number),
 });
@@ -113,6 +126,7 @@ const moves = createMoves({
   },
 });
 const duplicates = createDuplicates({ moves, openBook: (book) => readerTabs.open(book) });
+bookModeButton.addEventListener("click", () => readerTabs.toggleBookMode());
 deleteBookButton.addEventListener("click", () => activeBook && moves.askToDelete(activeBook));
 finishedBookButton.addEventListener(
   "click",

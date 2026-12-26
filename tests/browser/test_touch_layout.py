@@ -329,7 +329,7 @@ def test_in_portrait_the_tab_strip_is_as_wide_as_the_screen_above_the_books_butt
     strip_box = page.get_by_role("tablist", name="Reader Tabs").bounding_box()
     assert strip_box["width"] == bar_width
     buttons = page.locator(".bar-button:visible").all()
-    assert len(buttons) == 4
+    assert len(buttons) == 5  # Book Mode, Bookmarks, Dictionary, Finished and Delete
     for button in buttons:
         assert button.bounding_box()["y"] >= strip_box["y"] + strip_box["height"], button.evaluate("e => e.outerHTML")
         assert_tappable(button)

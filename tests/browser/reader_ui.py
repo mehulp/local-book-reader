@@ -76,7 +76,9 @@ def book_titled(page: Page, base_url: str, title: str) -> dict:
     return next(book for book in page.request.get(f"{base_url}/api/books").json()["books"] if book["title"] == title)
 
 
-def save_reading_position(page: Page, base_url: str, book: dict, page_number: int, scroll_ratio: float = 0.0) -> None:
+def save_reading_position(
+    page: Page, base_url: str, book: dict, page_number: int, scroll_ratio: float = 0.0, sequence: int = 1
+) -> None:
     """Save a Reading Position for the Book (as the Shelf's API lists it), as a page
     would, before the test opens the reader."""
     position = {
@@ -85,7 +87,7 @@ def save_reading_position(page: Page, base_url: str, book: dict, page_number: in
         "zoom": "auto",
         "scroll_ratio": scroll_ratio,
         "writer": "test",
-        "sequence": 1,
+        "sequence": sequence,
     }
     assert page.request.put(f"{base_url}{book['position_url']}", data=position).ok
 
@@ -165,3 +167,28 @@ def hold_position_saves(page: Page) -> list:
 def let_go(held: list) -> None:
     for route in held:
         route.continue_()
+
+
+def book_mode_button(page: Page) -> Locator:
+    return page.get_by_role("button", name="Book Mode", exact=True)
+
+
+def book_mode(page: Page) -> Locator:
+    return page.get_by_role("region", name="Book Mode")
+
+
+def spread(page: Page) -> Locator:
+    """The pages Book Mode is showing, named such as "Page 1 of 9" or "Pages 2–3 of 9"."""
+    return book_mode(page).get_by_role("img")
+
+
+def shows(page: Page, pages: str) -> None:
+    """Book Mode shows these pages, and has drawn those a turn either way would need."""
+    expect(spread(page)).to_have_accessible_name(pages)
+    expect(book_mode(page)).to_have_attribute("data-ready", "true")
+
+
+def enter_book_mode(page: Page) -> None:
+    book_mode_button(page).click()
+    expect(spread(page)).to_be_visible()
+    expect(book_mode(page)).to_have_attribute("data-ready", "true")

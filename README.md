@@ -4,6 +4,16 @@ An offline Windows reader for a personal Library of PDF books on disk. It rememb
 
 The reader is **PDF-only**, on purpose. EPUB support was planned for Phase 3, but it was dropped for good on 2026-12-11. EPUBs are converted to PDF outside the reader. The vocabulary is in [`GLOSSARY.md`](GLOSSARY.md), the decisions are in [`docs/adr/`](docs/adr/), and how to develop, test and deploy is in [`CLAUDE.md`](CLAUDE.md).
 
+## Book Mode
+
+The **Book Mode** button in a Reader Tab shows the Book one or two pages at a time, filling the window, with pages that curl and a paper sound as they turn. **Document Mode** is the reader as it otherwise is. Switching keeps your place.
+
+- **Turning:** click or tap a page, drag it, or flick it. The arrow keys, Page Up, Page Down, Space, Home and End work too.
+- **Controls:** they fade after a few seconds. Move the mouse to bring them back, or tap near the top edge on an iPad.
+- **Choices:** the page sound on or off; one page, two, or whichever suits the window (Auto); full screen.
+- **Bookmarks and the Dictionary** work as in Document Mode. With two pages showing, "Bookmark this page" takes the left one unless you choose the right.
+- **Not in Book Mode:** selecting or quoting text, looking up a word on the page, links, find and zoom. Use Document Mode for those (ADR 0009).
+
 ## Reading on an iPad
 
 You can open the reader from an iPad, or any other device on your own Tailscale network, through `tailscale serve` on the PC. The reader itself still listens only on `127.0.0.1`. Serve, running on the same PC, is the only thing that talks to it (ADR 0007).
