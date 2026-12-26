@@ -4,7 +4,8 @@
 // (ADR 0004). The rest are discarded, flushing their Reading Position, and rebuilt from
 // it when activated. A live viewer in the background is simply hidden: it keeps its
 // place, sends no saves, and refits to the window when shown again. Coming back to a
-// Book, by its tab or to the window, catches it up with another device (#61).
+// Book, by its tab or to the window, catches it up with another device (#61). Each tab has
+// its own mode, Document Mode or Book Mode (ADR 0009), for as long as the app is open.
 
 import { deferred } from "./deferred.js";
 import { keepReadingPosition, savesSettled } from "./reading-position.js";
@@ -30,6 +31,8 @@ export function createReaderTabs({
   onShelfShown = () => {},
   onActiveChanged = () => {},
   onViewerLoaded = () => null,
+  bookMode,
+  onModeChanged = () => {},
 }) {
   const tabs = []; // in strip order: { book, item, button, iframe, keeper, passageKeeper, watcher }
   let active = null; // the active tab; null when the Shelf is showing
@@ -46,6 +49,7 @@ export function createReaderTabs({
     tab.passageKeeper = keepSelectedPassage(viewerWindow);
     tab.watcher?.stop(); // it was watching the old viewer
     tab.watcher = onViewerLoaded(viewerWindow, tab.iframe);
+    if (tab === active && tab.inBookMode) showBookMode(tab); // over the reloaded viewer
     // Coming back to the window by clicking straight into the viewer focuses only it.
     viewerWindow.addEventListener("focus", catchUp);
   });
@@ -111,11 +115,13 @@ export function createReaderTabs({
 
   // The passage last selected in the active tab's viewer, as { text, page }; null for none.
   function selectedPassage() {
+    if (active?.inBookMode) return null; // nothing is selected or quoted there (ADR 0009)
     return active?.passageKeeper?.passage() ?? null;
   }
 
   // Jump the active tab's viewer to a page (a Bookmark), once it has restored its place.
   async function goToPage(number) {
+    if (active?.inBookMode) return bookMode.goToPage(number);
     const keeper = await keeperOf(active);
     await keeper?.goToPage(number);
   }
@@ -152,7 +158,7 @@ export function createReaderTabs({
     item.append(button, close);
     tabList.append(item);
 
-    const tab = { book, item, button, iframe: null, keeper: null, passageKeeper: null, watcher: null };
+    const tab = { book, item, button, iframe: null, keeper: null, passageKeeper: null, watcher: null, inBookMode: false };
     button.addEventListener("click", () => activate(tab));
     close.addEventListener("click", () => closeTab(tab));
     tabs.push(tab);
@@ -162,6 +168,7 @@ export function createReaderTabs({
   function activate(tab, { save: saveTabs = true } = {}) {
     if (tab !== active) for (const other of tabs) other.passageKeeper?.forget(); // a switch ends a quote
     const previous = active;
+    if (tab !== previous) bookMode.close(); // while its viewer still has a size
     active = tab;
     if (tab) recent = [tab, ...recent.filter((other) => other !== tab)];
     if (tab && !tab.book.unreadable && !tab.iframe) loadViewer(tab);
@@ -178,6 +185,8 @@ export function createReaderTabs({
     // The window's title too: the launcher knows the window by it (reader/launcher.py).
     document.title = tab ? `${tab.book.title} · Local Book Reader` : "Local Book Reader";
     onActiveChanged(tab?.book ?? null);
+    onModeChanged(tab?.inBookMode ?? false);
+    if (tab !== previous && tab?.inBookMode) showBookMode(tab);
     showActiveTab(); // after the Book's buttons are shown, as they can narrow the strip
 
     for (const extra of recent.filter((other) => other.iframe).slice(LIVE_VIEWERS)) discard(extra);
@@ -192,6 +201,7 @@ export function createReaderTabs({
 
   function closeTab(tab) {
     const index = tabs.indexOf(tab);
+    if (tab === active) bookMode.close();
     discard(tab);
     tab.item.remove();
     tabs.splice(index, 1);
@@ -208,6 +218,23 @@ export function createReaderTabs({
     iframe.src = `${VIEWER_URL}?file=${encodeURIComponent(tab.book.content_url)}`;
     tab.iframe = iframe;
     viewers.append(iframe);
+  }
+
+  // Switch the active tab between Document Mode and Book Mode.
+  function toggleBookMode() {
+    if (!active || active.book.unreadable) return;
+    active.inBookMode = !active.inBookMode;
+    active.passageKeeper?.forget(); // a change of mode ends a quote
+    onModeChanged(active.inBookMode);
+    if (active.inBookMode) showBookMode(active);
+    else bookMode.close();
+  }
+
+  // Once the tab's viewer has restored its place, if the tab still wants it by then.
+  async function showBookMode(tab) {
+    const keeper = await keeperOf(tab);
+    const stillAsked = () => active === tab && tab.inBookMode && tab.keeper === keeper;
+    if (keeper && stillAsked()) await bookMode.open(keeper, tab.iframe, stillAsked);
   }
 
   function discard(tab) {
@@ -236,7 +263,7 @@ export function createReaderTabs({
       .catch(() => {}); // the next change saves the whole set again
   }
 
-  return { open, restore, close, showShelf, flushAll, saveAll, catchUp, currentPage, selectedPassage, goToPage };
+  return { open, restore, close, showShelf, flushAll, saveAll, catchUp, currentPage, selectedPassage, goToPage, toggleBookMode };
 }
 
 // The saved tab set, or null if it couldn't be read: then no tabs are restored, and the
