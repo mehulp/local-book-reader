@@ -3,7 +3,8 @@
 //
 // The host gives it `scene(by)`: the pictures a turn of `by` needs ({ front, back, left,
 // right }, the leaf's two sides and the pages left lying), or null if they aren't drawn yet.
-// It is told `landed(by)` when the turn completes.
+// It is told `landed(by)` when the turn completes, and `landing(ms)` as a turn that will
+// complete sets off on the rest of its way.
 
 import { createLeaf } from "./page-turn.js";
 
@@ -11,7 +12,7 @@ const DURATION_MS = 500;
 const SHORTEST_MS = 140; // the rest of a turn let go of near its end
 const LIFT = 0.14; // how far the corner rises on its way over, in page heights
 
-export function createTurner({ curl, scene, landed }) {
+export function createTurner({ curl, scene, landed, landing }) {
   let size = null; // { w, h, two }
   let turn = null; // the leaf in the air
   let frame = null;
@@ -58,6 +59,7 @@ export function createTurner({ curl, scene, landed }) {
     const t = turn;
     t.goal = goal;
     cancelAnimationFrame(frame); // a drag's last draw, still waiting
+    if (completes(t, goal)) landing(duration);
     const from = t.at;
     const started = performance.now();
     const step = (now) => {
