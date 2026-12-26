@@ -98,7 +98,7 @@ const bookmarks = createBookmarks({
   panel: document.getElementById("bookmarks-panel"),
   deleteDialog: document.getElementById("bookmark-delete-dialog"),
   discardDialog: document.getElementById("bookmark-discard-dialog"),
-  currentPage: () => readerTabs.currentPage(),
+  currentPages: () => readerTabs.currentPages(),
   selectedPassage: () => readerTabs.selectedPassage(),
   goToPage: (number) => readerTabs.goToPage(number),
 });

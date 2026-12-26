@@ -106,11 +106,14 @@ export function createReaderTabs({
     for (const tab of tabs) tab.keeper?.save();
   }
 
-  // The page the active tab's Book is on, once its viewer has restored its place; null on
-  // the Shelf, for an Unreadable Book, or if the viewer has gone.
-  async function currentPage() {
+  // The pages of the active tab's Book being read: the one the viewer is on, once it has
+  // restored its place, or those Book Mode shows, left first. Null on the Shelf, for an
+  // Unreadable Book, or if the viewer has gone.
+  async function currentPages() {
+    if (active?.inBookMode) return bookMode.pagesShowing();
     const keeper = await keeperOf(active);
-    return keeper ? keeper.currentPage() : null;
+    const page = (await keeper?.currentPage()) ?? null;
+    return page === null ? null : [page];
   }
 
   // The passage last selected in the active tab's viewer, as { text, page }; null for none.
@@ -264,7 +267,7 @@ export function createReaderTabs({
       .catch(() => {}); // the next change saves the whole set again
   }
 
-  return { open, restore, close, showShelf, flushAll, saveAll, catchUp, currentPage, selectedPassage, goToPage, toggleBookMode };
+  return { open, restore, close, showShelf, flushAll, saveAll, catchUp, currentPages, selectedPassage, goToPage, toggleBookMode };
 }
 
 // The saved tab set, or null if it couldn't be read: then no tabs are restored, and the

@@ -27,13 +27,15 @@ export function createBookMode({ element, onLeave }) {
   const sound = createPageSound({ onReady: () => (element.dataset.sound = "ready") });
   const controls = createBookControls({ element, sound, onLayoutChange: () => view?.layOut({ anew: true }) });
   let sessions = 0; // openings and closings so far; an earlier one still on its way is dropped
-  let view = null; // while open: { moved, goToPage, close }
+  let view = null; // while open: { layOut, pagesShowing, moved, goToPage, close }
   let jump = null; // a page asked for while opening
 
   // Cover the viewer in `iframe`, held through its position `keeper`, if the tab is still
   // `stillAsked()` for Book Mode once it is.
   async function open(keeper, iframe, stillAsked) {
+    const asked = jump; // while the tab's viewer was still loading
     close();
+    jump = asked;
     const session = ++sessions;
     const held = await keeper.hold((page) => view?.moved(page));
     if (!held) return;
@@ -65,6 +67,9 @@ export function createBookMode({ element, onLeave }) {
     if (view) view.goToPage(number);
     else jump = number;
   }
+
+  // The pages showing, left first; null until Book Mode has opened.
+  const pagesShowing = () => view?.pagesShowing() ?? null;
 
   function createView(held, aspect, iframe) {
     const listening = new AbortController();
@@ -330,6 +335,11 @@ export function createBookMode({ element, onLeave }) {
 
     return {
       layOut,
+      pagesShowing() {
+        if (!spreads) return null;
+        turner.finish(); // a page on its way over has been turned
+        return spreads.pagesOf(spreads.indexOf(page));
+      },
       // The viewer moved for another reason, such as a catch-up from another device.
       moved(number) {
         turner.abandon(); // the other device's place stands
@@ -365,5 +375,5 @@ export function createBookMode({ element, onLeave }) {
     return viewport.width / viewport.height;
   }
 
-  return { open, close, goToPage, unlockSound: sound.unlock, leaveFullScreen: controls.leaveFullScreen };
+  return { open, close, goToPage, pagesShowing, unlockSound: sound.unlock, leaveFullScreen: controls.leaveFullScreen };
 }

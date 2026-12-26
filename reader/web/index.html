@@ -117,6 +117,11 @@
         <h2 class="panel-heading">Bookmarks</h2>
         <button type="button" id="bookmark-page" class="rescan">Bookmark this page</button>
         <form id="bookmark-form" class="bookmark-form" hidden>
+          <fieldset id="bookmark-page-choice" class="bookmark-page-choice" hidden>
+            <legend class="field-label">Page</legend>
+            <label><input type="radio" name="bookmark-page"> <span></span></label>
+            <label><input type="radio" name="bookmark-page"> <span></span></label>
+          </fieldset>
           <label for="bookmark-label" class="field-label">Label</label>
           <input id="bookmark-label" type="text" maxlength="120" autocomplete="off">
           <label for="bookmark-note" class="field-label">Note</label>
