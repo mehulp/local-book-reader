@@ -59,6 +59,18 @@ class SampleLibrary:
         doc.close()
         return self._settled(path)
 
+    def pdf_with_own_font(self, rel_path: str, text: str) -> Path:
+        """A one-page A4 PDF whose text is set in a font embedded in the file, as most
+        books' are (`pdf` leaves its font to the viewer)."""
+        path = self._prepare(rel_path)
+        doc = pymupdf.open()
+        page = doc.new_page(width=595, height=842)
+        page.insert_font(fontname="own", fontbuffer=pymupdf.Font("tiit").buffer)
+        page.insert_text((60, 200), text, fontsize=26, fontname="own")
+        doc.save(path)
+        doc.close()
+        return self._settled(path)
+
     def scanned_pdf(
         self,
         rel_path: str,

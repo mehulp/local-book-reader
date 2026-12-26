@@ -165,3 +165,25 @@ def hold_position_saves(page: Page) -> list:
 def let_go(held: list) -> None:
     for route in held:
         route.continue_()
+
+
+def book_mode_button(page: Page) -> Locator:
+    return page.get_by_role("button", name="Book Mode", exact=True)
+
+
+def book_mode(page: Page) -> Locator:
+    return page.get_by_role("region", name="Book Mode")
+
+
+def spread(page: Page) -> Locator:
+    """The pages Book Mode is showing, named such as "Page 1 of 9" or "Pages 2–3 of 9"."""
+    return book_mode(page).get_by_role("img")
+
+
+def shows(page: Page, pages: str) -> None:
+    expect(spread(page)).to_have_accessible_name(pages)
+
+
+def enter_book_mode(page: Page) -> None:
+    book_mode_button(page).click()
+    expect(spread(page)).to_be_visible()

@@ -11,6 +11,7 @@
     <div id="tabs" class="tabs" role="tablist" aria-label="Reader Tabs">
       <button type="button" id="shelf-tab" class="tab shelf-tab" role="tab" aria-selected="true">Shelf</button>
     </div>
+    <button type="button" id="book-mode-toggle" class="bar-button book-mode-toggle" aria-pressed="false" hidden>Book Mode</button>
     <button type="button" id="bookmarks-toggle" class="bar-button bookmarks-toggle" aria-controls="bookmarks-panel"
             aria-expanded="false" hidden>Bookmarks</button>
     <button type="button" id="dictionary-toggle" class="bar-button dictionary-toggle" popovertarget="dictionary"
@@ -98,7 +99,11 @@
       <p>Close this window, then start the reader again.</p>
     </section>
     <section id="reader" aria-label="Reader" hidden>
-      <div id="viewers"></div>
+      <div id="viewers">
+        <section id="book-mode" class="book-mode" aria-label="Book Mode" tabindex="-1" hidden>
+          <canvas class="book-pages" role="img"></canvas>
+        </section>
+      </div>
       <aside id="bookmarks-panel" class="bookmarks-panel" aria-label="Bookmarks" hidden>
         <h2 class="panel-heading">Bookmarks</h2>
         <button type="button" id="bookmark-page" class="rescan">Bookmark this page</button>
