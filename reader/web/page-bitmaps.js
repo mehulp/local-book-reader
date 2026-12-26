@@ -17,7 +17,7 @@ export function createPageBitmaps({ document: pdf, viewerDocument, rotation }, w
     if (!entry) {
       entry = {};
       cache.set(number, entry);
-      entry.picture = render(number, entry).catch((error) => {
+      entry.picture = render(number, entry).then((canvas) => (entry.canvas = canvas)).catch((error) => {
         if (cache.get(number) === entry) cache.delete(number); // try again when next asked
         if (!closed && error?.name !== "RenderingCancelledException") console.warn(`Page ${number}`, error);
         return null;
@@ -52,10 +52,14 @@ export function createPageBitmaps({ document: pdf, viewerDocument, rotation }, w
     cache.delete(number);
     entry.task?.cancel();
     entry.proxy?.cleanup(); // does nothing while the viewer is drawing that page too
+    // Given back now, not when collected: iPad Safari limits all canvases together.
+    if (entry.canvas) entry.canvas.width = entry.canvas.height = 0;
   }
 
   return {
     get,
+    // The picture, if it has been drawn; else null.
+    ready: (number) => cache.get(number)?.canvas ?? null,
     keep(numbers) {
       for (const number of [...cache.keys()]) if (!numbers.includes(number)) drop(number);
     },

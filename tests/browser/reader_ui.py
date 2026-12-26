@@ -183,9 +183,12 @@ def spread(page: Page) -> Locator:
 
 
 def shows(page: Page, pages: str) -> None:
+    """Book Mode shows these pages, and has drawn those a turn either way would need."""
     expect(spread(page)).to_have_accessible_name(pages)
+    expect(book_mode(page)).to_have_attribute("data-ready", "true")
 
 
 def enter_book_mode(page: Page) -> None:
     book_mode_button(page).click()
     expect(spread(page)).to_be_visible()
+    expect(book_mode(page)).to_have_attribute("data-ready", "true")
