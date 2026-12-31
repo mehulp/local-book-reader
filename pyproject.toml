@@ -7,7 +7,7 @@ dependencies = [
     "fastapi>=0.165",
     "starlette>=1.10",  # FileResponse serves HTTP Range requests natively from here on
     "uvicorn>=0.56",
-    "pymupdf>=2.2",  # page counts and Covers (AGPL; fine for this personal, undistributed tool)
+    "pymupdf>=2.2",  # page counts and Covers (AGPL-3.0, so the reader is too: see LICENSE)
 ]
 
 [project.optional-dependencies]
